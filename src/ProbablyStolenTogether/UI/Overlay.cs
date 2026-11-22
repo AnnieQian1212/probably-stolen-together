@@ -1,127 +1,243 @@
 using ProbablyStolenTogether.Net;
 using ProbablyStolenTogether.Sync;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace ProbablyStolenTogether.UI
 {
     /// <summary>
-    /// 用 IMGUI 画在最上层的东西：对方光标和名字、"P2 在 xxx"提示、联机状态条。
-    /// IMGUI 用系统字体兜底，中文名字也能显示。
+    /// 画在最上层的联机提示（UGUI + 游戏自己的字体和配色）：对方光标和名字牌、"P2 在 xxx"提示、左上角状态条。
+    /// 不挂 GraphicRaycaster，所有图形 raycastTarget = false，不会挡住鼠标。
+    /// 坐标统一按 1920×1080 参考分辨率（CanvasScaler 按高度缩放）。LetterboxManager 有黑边时会把画布改成 Camera 模式，
+    /// 所以光标位置用 ScreenPointToLocalPointInRectangle 换算，两种模式都对。
     /// </summary>
     internal static class Overlay
     {
-        private static Texture2D _cursorTex;
-        private static GUIStyle _nameStyle, _cornerStyle, _hudStyle;
+        // 游戏 UI 的配色（NewGameStyle）
+        private static Color PlateBg => WithAlpha(NewGameStyle.BUTTON_BG, 0.92f);
+        private static Color PlateBorder => NewGameStyle.BUTTON_BORDER_COLOR;
+        private static Color PlateText => NewGameStyle.START_WITH;
 
+        public static Transform Parent;
+
+        private static GameObject _root;
+        private static Canvas _canvas;
+        private static RectTransform _canvasRect;
+        private static RectTransform _cursor;
+        private static Image _cursorArrow;
+        private static Plate _cursorName, _corner, _status;
+        private static bool _fontIsChinese;
+
+        /// <summary>IMGUI 备用按钮的缩放（只给 MainMenuButton 的后备方案用）。</summary>
         public static float UiScale => Mathf.Max(1f, Screen.height / 1080f);
 
-        public static void OnGUI()
+        private sealed class Plate
         {
-            if (!CoopSession.IsActive && CoopSession.State == SessionState.Idle) return;
-            EnsureResources();
+            public RectTransform Rect;
+            public Image Bg;
+            public Outline Border;
+            public TextMeshProUGUI Text;
+        }
 
-            if (CoopSession.IsConnected)
+        public static void Update()
+        {
+            bool show = CoopSession.IsActive || CoopSession.State == SessionState.Rejected || CoopSession.State == SessionState.Failed;
+            if (!show)
             {
-                if (Presence.SameScreenAsRemote()) DrawRemoteCursor();
-                else DrawCornerNotice();
+                if (_root != null) _root.SetActive(false);
+                return;
             }
-            DrawStatusBar();
+            if (!Ensure()) return;
+            _root.SetActive(true);
+            RefreshFontIfLocaleChanged();
+
+            UpdateStatus();
+
+            bool connected = CoopSession.IsConnected;
+            bool same = connected && Presence.SameScreenAsRemote();
+            UpdateCursor(connected && same);
+            UpdateCorner(connected && !same);
         }
 
-        private static void DrawRemoteCursor()
+        public static void Destroy()
         {
-            if (!CursorSync.HasRemote || !CursorSync.RemoteInArea) return;
-            var remote = CoopSession.Remote;
-            Vector2 screen = CursorSync.UvToScreen(CursorSync.RemoteUv);
-            float s = UiScale;
-            // IMGUI 原点在左上
-            var pos = new Vector2(screen.x, Screen.height - screen.y);
-
-            var old = GUI.color;
-            // 超过 3 秒没收到更新就变淡，提示对方可能卡住了
-            float alpha = CursorSync.SecondsSinceRemoteUpdate > 3f ? 0.4f : 1f;
-            GUI.color = new Color(remote.Color.r, remote.Color.g, remote.Color.b, alpha);
-            GUI.DrawTexture(new Rect(pos.x, pos.y, 16 * s, 24 * s), _cursorTex);
-            GUI.color = new Color(1, 1, 1, alpha);
-
-            string label = $"P{remote.PlayerNumber} {remote.Name}";
-            _nameStyle.fontSize = Mathf.RoundToInt(14 * s);
-            var size = _nameStyle.CalcSize(new GUIContent(label));
-            var rect = new Rect(pos.x + 14 * s, pos.y + 20 * s, size.x + 10 * s, size.y + 4 * s);
-            GUI.color = new Color(remote.Color.r * 0.35f, remote.Color.g * 0.35f, remote.Color.b * 0.35f, 0.85f * alpha);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = new Color(1, 1, 1, alpha);
-            _nameStyle.normal.textColor = remote.Color;
-            GUI.Label(new Rect(rect.x + 5 * s, rect.y + 2 * s, size.x, size.y), label, _nameStyle);
-            GUI.color = old;
+            if (_root != null) Object.Destroy(_root);
+            _root = null;
         }
 
-        private static void DrawCornerNotice()
-        {
-            var remote = CoopSession.Remote;
-            float s = UiScale;
-            string text = L.T($"P{remote.PlayerNumber} {remote.Name} 在{Presence.DescribeRemote()}",
-                              $"P{remote.PlayerNumber} {remote.Name} is in {Presence.DescribeRemote()}");
-            _cornerStyle.fontSize = Mathf.RoundToInt(16 * s);
-            var size = _cornerStyle.CalcSize(new GUIContent(text));
-            var area = CursorSync.GameArea();
-            var rect = new Rect(area.x + area.width - size.x - 24 * s, Screen.height - (area.y + area.height) + 12 * s, size.x + 16 * s, size.y + 8 * s);
-            var old = GUI.color;
-            GUI.color = new Color(0, 0, 0, 0.7f);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = old;
-            _cornerStyle.normal.textColor = remote.Color;
-            GUI.Label(new Rect(rect.x + 8 * s, rect.y + 4 * s, size.x, size.y), text, _cornerStyle);
-        }
+        // ───────────── 各部分 ─────────────
 
-        private static void DrawStatusBar()
+        private static void UpdateStatus()
         {
-            if (CoopPanel.IsOpen) return;
-            float s = UiScale;
+            bool visible = !CoopPanel.IsOpen;
+            _status.Rect.gameObject.SetActive(visible);
+            if (!visible) return;
+
             string text;
             switch (CoopSession.State)
             {
-                case SessionState.Hosting: text = L.T("联机：主机，等待 P2", "Co-op: hosting, waiting for P2"); break;
-                case SessionState.Connecting: text = L.T("联机：连接中…", "Co-op: connecting…"); break;
+                case SessionState.Hosting: text = L.T("联机 · 主机 · 等待 P2 加入", "Co-op · Host · waiting for P2"); break;
+                case SessionState.Connecting: text = L.T("联机 · 连接中…", "Co-op · connecting…"); break;
                 case SessionState.Connected:
                     var r = CoopSession.Remote;
-                    text = L.T($"联机：P{CoopSession.LocalPlayerNumber}（{(CoopSession.IsHost ? "主机" : "客机")}）｜对方 P{r.PlayerNumber} {r.Name}｜延迟 {CoopSession.PingMs} ms",
-                               $"Co-op: P{CoopSession.LocalPlayerNumber} ({(CoopSession.IsHost ? "host" : "client")}) | P{r.PlayerNumber} {r.Name} | {CoopSession.PingMs} ms");
+                    string me = CoopSession.IsHost ? L.T("主机", "Host") : L.T("客机", "Client");
+                    text = $"{L.T("联机", "Co-op")} · <color=#{Hex(CoopSession.LocalColor)}>P{CoopSession.LocalPlayerNumber}</color> {me} · " +
+                           $"<color=#{Hex(r.Color)}>P{r.PlayerNumber} {Escape(r.Name)}</color> · {CoopSession.PingMs} ms";
                     break;
-                case SessionState.Rejected:
-                case SessionState.Failed:
-                    text = L.T("联机：", "Co-op: ") + CoopSession.StatusDetail; break;
-                default: return;
+                default: text = L.T("联机 · ", "Co-op · ") + CoopSession.StatusDetail; break;
             }
-            _hudStyle.fontSize = Mathf.RoundToInt(13 * s);
-            var size = _hudStyle.CalcSize(new GUIContent(text));
-            var rect = new Rect(8 * s, 8 * s, size.x + 16 * s, size.y + 6 * s);
-            var old = GUI.color;
-            GUI.color = new Color(0, 0, 0, 0.6f);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = old;
-            _hudStyle.normal.textColor = CoopSession.LocalColor;
-            GUI.Label(new Rect(rect.x + 8 * s, rect.y + 3 * s, size.x, size.y), text, _hudStyle);
+            if (_status.Text.text != text) _status.Text.text = text;
         }
 
-        private static void EnsureResources()
+        private static void UpdateCursor(bool visible)
         {
-            if (_cursorTex == null) _cursorTex = BuildCursorTexture();
-            if (_nameStyle == null)
-            {
-                _nameStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, wordWrap = false };
-                _cornerStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, wordWrap = false };
-                _hudStyle = new GUIStyle(GUI.skin.label) { wordWrap = false };
-            }
+            visible &= CursorSync.HasRemote && CursorSync.RemoteInArea;
+            _cursor.gameObject.SetActive(visible);
+            if (!visible) return;
+
+            var remote = CoopSession.Remote;
+            Vector2 screen = CursorSync.UvToScreen(CursorSync.RemoteUv);
+            var cam = _canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : _canvas.worldCamera;
+            if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_canvasRect, screen, cam, out var local))
+                _cursor.anchoredPosition = local;
+
+            // 超过 3 秒没收到更新就变淡，提示对方可能卡住了
+            float alpha = CursorSync.SecondsSinceRemoteUpdate > 3f ? 0.45f : 1f;
+            _cursorArrow.color = WithAlpha(remote.Color, alpha);
+            _cursorName.Bg.color = WithAlpha(PlateBg, PlateBg.a * alpha);
+            _cursorName.Border.effectColor = WithAlpha(remote.Color, alpha);
+            string label = $"P{remote.PlayerNumber} {remote.Name}";
+            if (_cursorName.Text.text != label) _cursorName.Text.text = label;
+            _cursorName.Text.color = WithAlpha(remote.Color, alpha);
         }
 
-        /// <summary>程序生成一个箭头光标：白色填充（绘制时按玩家颜色着色）+ 黑色描边。</summary>
-        private static Texture2D BuildCursorTexture()
+        private static void UpdateCorner(bool visible)
+        {
+            _corner.Rect.gameObject.SetActive(visible);
+            if (!visible) return;
+            var remote = CoopSession.Remote;
+            string text = L.T($"<color=#{Hex(remote.Color)}>P{remote.PlayerNumber} {Escape(remote.Name)}</color> 在{Presence.DescribeRemote()}",
+                              $"<color=#{Hex(remote.Color)}>P{remote.PlayerNumber} {Escape(remote.Name)}</color> is in {Presence.DescribeRemote()}");
+            if (_corner.Text.text != text) _corner.Text.text = text;
+            _corner.Border.effectColor = remote.Color;
+        }
+
+        // ───────────── 构建 ─────────────
+
+        private static bool Ensure()
+        {
+            if (_root != null) return true;
+            if (Parent == null) return false;
+
+            _root = new GameObject("PST_Overlay", typeof(RectTransform));
+            _root.transform.SetParent(Parent, false);
+            _canvas = _root.AddComponent<Canvas>();
+            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            _canvas.sortingOrder = 32000;
+            var scaler = _root.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920, 1080);
+            scaler.matchWidthOrHeight = 1f;
+            _canvasRect = (RectTransform)_root.transform;
+
+            // 对方光标：箭头 + 名字牌，枢轴在箭头尖
+            var cursorGo = new GameObject("RemoteCursor", typeof(RectTransform));
+            cursorGo.transform.SetParent(_root.transform, false);
+            _cursor = (RectTransform)cursorGo.transform;
+            _cursor.anchorMin = _cursor.anchorMax = new Vector2(0.5f, 0.5f);
+            _cursor.pivot = new Vector2(0, 1);
+            _cursor.sizeDelta = Vector2.zero;
+
+            var arrowGo = new GameObject("Arrow", typeof(RectTransform));
+            arrowGo.transform.SetParent(_cursor, false);
+            _cursorArrow = arrowGo.AddComponent<Image>();
+            _cursorArrow.sprite = BuildCursorSprite();
+            _cursorArrow.raycastTarget = false;
+            var arrowRect = (RectTransform)arrowGo.transform;
+            arrowRect.anchorMin = arrowRect.anchorMax = new Vector2(0, 1);
+            arrowRect.pivot = new Vector2(0, 1);
+            arrowRect.anchoredPosition = Vector2.zero;
+            arrowRect.sizeDelta = new Vector2(24, 36);
+
+            _cursorName = CreatePlate(_cursor, "Name", 20f, new Vector2(0, 1), new Vector2(22, -30));
+
+            // 右上角提示、左上角状态条
+            _corner = CreatePlate(_root.transform, "Corner", 22f, new Vector2(1, 1), new Vector2(-24, -20));
+            _status = CreatePlate(_root.transform, "Status", 18f, new Vector2(0, 1), new Vector2(16, -14));
+            return true;
+        }
+
+        private static Plate CreatePlate(Transform parent, string name, float fontSize, Vector2 anchor, Vector2 offset)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            var rect = (RectTransform)go.transform;
+            rect.anchorMin = rect.anchorMax = anchor;
+            rect.pivot = anchor;
+            rect.anchoredPosition = offset;
+
+            var bg = go.AddComponent<Image>();
+            bg.color = PlateBg;
+            bg.raycastTarget = false;
+            var border = go.AddComponent<Outline>();
+            border.effectColor = PlateBorder;
+            border.effectDistance = new Vector2(2, -2);
+
+            var layout = go.AddComponent<HorizontalLayoutGroup>();
+            layout.padding = new RectOffset(12, 12, 5, 5);
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = layout.childForceExpandHeight = false;
+            var fit = go.AddComponent<ContentSizeFitter>();
+            fit.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var textGo = new GameObject("Text", typeof(RectTransform));
+            textGo.transform.SetParent(go.transform, false);
+            var text = textGo.AddComponent<TextMeshProUGUI>();
+            text.font = GameFont();
+            text.fontSize = fontSize;
+            text.color = PlateText;
+            text.richText = true;
+            text.enableWordWrapping = false;
+            text.raycastTarget = false;
+            text.alignment = TextAlignmentOptions.MidlineLeft;
+
+            return new Plate { Rect = rect, Bg = bg, Border = border, Text = text };
+        }
+
+        private static void RefreshFontIfLocaleChanged()
+        {
+            bool zh = L.IsChinese;
+            if (zh == _fontIsChinese) return;
+            _fontIsChinese = zh;
+            var font = GameFont();
+            if (font == null) return;
+            foreach (var p in new[] { _cursorName, _corner, _status }) p.Text.font = font;
+        }
+
+        /// <summary>游戏界面用的字体（按当前语言选，中文会用游戏的中文字体）。</summary>
+        private static TMP_FontAsset GameFont()
+        {
+            try
+            {
+                var loader = FontLoader.Instance;
+                if (loader != null)
+                {
+                    var f = loader.GetFontByRole(FontLoader.FontRole.Noto_Sans_Normal, ModHelper.GetCurrentLocale());
+                    if (f != null) return f;
+                }
+            }
+            catch { }
+            return TMP_Settings.defaultFontAsset;
+        }
+
+        /// <summary>程序生成的箭头光标：白色填充（显示时按玩家颜色着色）+ 黑色描边。</summary>
+        private static Sprite BuildCursorSprite()
         {
             const int w = 16, h = 24;
             var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave };
             var fill = new bool[w, h];
-            // 经典箭头：左边竖直，斜边从 (0,0) 到 (11,11)，再加一条尾巴
             for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
@@ -142,7 +258,11 @@ namespace ProbablyStolenTogether.UI
                 tex.SetPixel(x, h - 1 - y, c); // 纹理原点在左下，箭头尖在左上
             }
             tex.Apply();
-            return tex;
+            return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0, 1), 100f);
         }
+
+        private static Color WithAlpha(Color c, float a) => new Color(c.r, c.g, c.b, a);
+        private static string Hex(Color c) => ColorUtility.ToHtmlStringRGB(c);
+        private static string Escape(string s) => (s ?? "").Replace("<", "‹").Replace(">", "›");
     }
 }

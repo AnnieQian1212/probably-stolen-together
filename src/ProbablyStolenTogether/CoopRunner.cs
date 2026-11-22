@@ -33,6 +33,7 @@ namespace ProbablyStolenTogether
 
         private void Awake()
         {
+            Overlay.Parent = transform;
             SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
@@ -46,6 +47,8 @@ namespace ProbablyStolenTogether
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            CoopPanel.Close();
+            Overlay.Destroy();
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -69,15 +72,15 @@ namespace ProbablyStolenTogether
             CursorSync.Update();
             MainMenuButton.Update();
             CoopPanel.Update();
+            Overlay.Update();
             StateDump.Update();
             if (Input.GetKeyDown(Config.PanelKey.Value)) CoopPanel.Toggle();
         }
 
         private void OnGUI()
         {
-            Overlay.OnGUI();
+            // 只有主菜单按钮复制失败时才会画一个 IMGUI 备用按钮
             MainMenuButton.OnGUI();
-            CoopPanel.OnGUI();
         }
 
         private void OnApplicationQuit()

@@ -1,61 +1,54 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using ProbablyStolenTogether.Net;
 using Steamworks;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 
 namespace ProbablyStolenTogether.UI
 {
     /// <summary>
-    /// 联机面板（IMGUI，阶段 1 的临时界面）：创建房间、IP 加入、显示连接状态和 mod 差异。
-    /// 面板打开时禁用游戏的 EventSystem，避免点穿到下面的游戏按钮。
+    /// 联机面板：用游戏自带的 CustomUIManager 窗口（和"模组设置"同一个模板 optionUIPrefab），
+    /// 主菜单用 "menu" 层，店里用 "meta" 层。每换一页就重建一次窗口（同 id 会替换旧窗口）。
     /// </summary>
     internal static class CoopPanel
     {
         private enum Page { Main, PickSlot, PickTransport, JoinIp, Status }
 
-        public static bool IsOpen { get; private set; }
+        private const string WindowId = "probably_stolen_together:coop";
+        private const float ButtonWidth = 260f;
 
+        private static CustomUIWindow _window;
         private static Page _page = Page.Main;
-        private static Rect _window;
-        private static Vector2 _scroll;
+        private static bool _rebuilding;
         private static int _pickedSlot = -1;
         private static string _pickedSlotName = "";
-        private static string _portText;
-        private static string _addressText;
-        private static List<SlotRow> _slots = new List<SlotRow>();
+        private static string _portText = "";
+        private static string _addressText = "";
+        private static string _statusError;
         private static List<string> _localIps;
-        private static EventSystem _blockedEventSystem;
-        private static GUIStyle _title, _wrap, _small;
+        private static SessionState _builtState;
+        private static string _shownStatus, _shownPartner;
 
-        private struct SlotRow
-        {
-            public int Id;
-            public string Label;
-        }
+        public static bool IsOpen => _window != null && _window.IsAlive;
 
         public static void Open()
         {
-            IsOpen = true;
             _statusError = null;
             _portText = Config.Port.Value.ToString();
             _addressText = Config.LastJoinAddress.Value;
-            _page = CoopSession.IsActive || CoopSession.State == SessionState.Rejected || CoopSession.State == SessionState.Failed
-                ? Page.Status : Page.Main;
             _localIps = null;
+            bool showStatus = CoopSession.IsActive || CoopSession.State == SessionState.Rejected || CoopSession.State == SessionState.Failed;
+            Show(showStatus ? Page.Status : Page.Main);
         }
 
         public static void Close()
         {
-            IsOpen = false;
-            if (CoopSession.State == SessionState.Rejected || CoopSession.State == SessionState.Failed)
-                CoopSession.ClearStatus();
+            if (IsOpen) _window.Close();
+            _window = null;
         }
 
         public static void Toggle()
@@ -63,257 +56,339 @@ namespace ProbablyStolenTogether.UI
             if (IsOpen) Close(); else Open();
         }
 
+        /// <summary>每帧：状态页上的文字跟着会话状态刷新，状态类型变了就整页重建。</summary>
         public static void Update()
         {
-            // 面板打开时挡住游戏输入
-            var es = EventSystem.current;
-            if (IsOpen)
+            if (!IsOpen)
             {
-                if (es != null && es.enabled)
-                {
-                    es.enabled = false;
-                    _blockedEventSystem = es;
-                }
+                _window = null;
+                return;
             }
-            else if (_blockedEventSystem != null)
+            if (_page != Page.Status) return;
+            if (CoopSession.State != _builtState)
             {
-                _blockedEventSystem.enabled = true;
-                _blockedEventSystem = null;
+                Show(Page.Status);
+                return;
             }
+            string status = StatusText();
+            if (status != _shownStatus) { _shownStatus = status; _window.Get("status")?.SetText(status); }
+            string partner = PartnerText();
+            if (partner != _shownPartner) { _shownPartner = partner; _window.Get("partner")?.SetText(partner); }
         }
 
-        public static void OnGUI()
+        // ───────────── 建窗口 ─────────────
+
+        private static void Show(Page page)
         {
-            if (!IsOpen) return;
-            EnsureStyles();
-            float s = Overlay.UiScale;
-            var oldMatrix = GUI.matrix;
-            GUI.matrix = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(s, s, 1));
-            float vw = Screen.width / s, vh = Screen.height / s;
-
-            // 半透明遮罩
-            var oldColor = GUI.color;
-            GUI.color = new Color(0, 0, 0, 0.55f);
-            GUI.DrawTexture(new Rect(0, 0, vw, vh), Texture2D.whiteTexture);
-            GUI.color = oldColor;
-
-            float w = 560, h = 520;
-            _window = new Rect((vw - w) / 2, (vh - h) / 2, w, h);
-            GUI.Window(0x504754, _window, DrawWindow, ModInfo.Name + "  v" + ModInfo.Version);
-            GUI.matrix = oldMatrix;
-        }
-
-        private static void DrawWindow(int id)
-        {
-            GUILayout.Space(6);
-            switch (_page)
+            var ui = CustomUIManager.Instance;
+            if (ui == null)
             {
-                case Page.Main: DrawMain(); break;
-                case Page.PickSlot: DrawPickSlot(); break;
-                case Page.PickTransport: DrawPickTransport(); break;
-                case Page.JoinIp: DrawJoinIp(); break;
-                case Page.Status: DrawStatus(); break;
+                CoopLog.Error("场景里没有 CustomUIManager，无法打开联机面板");
+                return;
             }
+            _page = page;
+            bool inStore = StoreUIManager.Instance != null;
+            _rebuilding = true;
+            CustomUIBuilder b;
+            try
+            {
+                b = ui.CreateWindow(WindowId, L.T("联机", "Co-op"), inStore ? "meta" : "menu", ui.optionUIPrefab)
+                      .SetCloseOnEscape(!inStore)
+                      .OnClose(OnClosed);
+            }
+            finally { _rebuilding = false; }
+
+            switch (page)
+            {
+                case Page.Main: BuildMain(b); break;
+                case Page.PickSlot: BuildPickSlot(b); break;
+                case Page.PickTransport: BuildPickTransport(b); break;
+                case Page.JoinIp: BuildJoinIp(b); break;
+                case Page.Status: BuildStatus(b); break;
+            }
+            _window = b.Show();
         }
 
-        // ───────────── 页面 ─────────────
+        private static void OnClosed()
+        {
+            if (_rebuilding) return; // 换页时旧窗口被替换，不算关闭
+            _window = null;
+            if (!CoopSession.IsActive) CoopSession.ClearStatus();
+        }
 
-        private static void DrawMain()
+        private static void Header(CustomUIBuilder b, string text)
+        {
+            b.AddHeader(text);
+            b.AddSeparator(null, 2);
+            b.AddSpace(6f);
+        }
+
+        private static void Button(CustomUIBuilder b, string text, Action onClick, bool enabled = true, string id = null)
+        {
+            b.AddButton(text, onClick ?? (() => { }), id);
+            b.Last.SetFixedWidth(ButtonWidth);
+            if (!enabled) b.Last.SetInteractable(false);
+        }
+
+        /// <summary>底部一行居中的按钮。</summary>
+        private static void BottomRow(CustomUIBuilder b, params (string text, Action onClick)[] buttons)
+        {
+            b.AddFlexibleSpace();
+            b.AddSeparator(null, 2);
+            b.BeginRow(12f, TextAnchor.MiddleCenter);
+            b.AddFlexibleSpace();
+            foreach (var (text, onClick) in buttons) Button(b, text, onClick);
+            b.AddFlexibleSpace();
+            b.End();
+        }
+
+        private static void LabeledInput(CustomUIBuilder b, string label, string value, Action<string> set, float width)
+        {
+            b.BeginRow(8f, TextAnchor.MiddleLeft);
+            b.AddLabel(label);
+            b.Last.SetFixedWidth(140f);
+            b.AddInput("", value, set, null, set);
+            b.Last.SetFixedWidth(width);
+            b.End();
+        }
+
+        // ───────────── 各页 ─────────────
+
+        private static void BuildMain(CustomUIBuilder b)
         {
             bool inMenu = SceneManager.GetActiveScene().name == "EmporiumMenu";
-            GUILayout.Label(L.T("联机", "Co-op"), _title);
-            GUILayout.Space(8);
-
-            GUI.enabled = inMenu;
-            if (GUILayout.Button(L.T("创建房间", "Host a game"), GUILayout.Height(40)))
-            {
-                RefreshSlots();
-                _page = Page.PickSlot;
-            }
-            if (GUILayout.Button(L.T("IP 加入", "Join by IP"), GUILayout.Height(40)))
-                _page = Page.JoinIp;
-            GUI.enabled = false;
-            GUILayout.Button(L.T("Steam 好友（阶段 2）", "Steam friends (stage 2)"), GUILayout.Height(40));
-            GUI.enabled = true;
-
+            Header(b, L.T("双人联机", "Two-player co-op"));
+            b.AddLabel(L.T("和一位好友一起经营当铺。主机读取自己的存档，P2 加入后一起玩。",
+                           "Run the shop together with a friend. The host loads one of their saves and P2 joins."));
+            b.AddSpace(10f);
             if (!inMenu)
-                GUILayout.Label(L.T("创建和加入房间请在主菜单进行。", "Host or join from the main menu."), _wrap);
-
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button(L.T("关闭", "Close"), GUILayout.Height(30))) Close();
-        }
-
-        private static void DrawPickSlot()
-        {
-            GUILayout.Label(L.T("第 1 步：选择存档", "Step 1: choose a save"), _title);
-            _scroll = GUILayout.BeginScrollView(_scroll, GUILayout.ExpandHeight(true));
-            if (_slots.Count == 0)
-                GUILayout.Label(L.T("没有找到存档。请先在单人模式下开始一局游戏。", "No saves found. Start a game in single player first."), _wrap);
-            foreach (var row in _slots)
             {
-                if (GUILayout.Button(row.Label, GUILayout.Height(34)))
-                {
-                    _pickedSlot = row.Id;
-                    _pickedSlotName = row.Label;
-                    _page = Page.PickTransport;
-                }
+                b.AddWarning(L.T("创建和加入房间请回到主菜单进行。", "Host or join from the main menu."));
+                b.AddSpace(6f);
             }
-            GUILayout.EndScrollView();
-            if (GUILayout.Button(L.T("返回", "Back"), GUILayout.Height(30))) _page = Page.Main;
+            b.BeginColumn(8f, TextAnchor.UpperCenter);
+            Button(b, L.T("创建房间", "Host a game"), () => Show(Page.PickSlot), inMenu);
+            Button(b, L.T("IP 加入", "Join by IP"), () => Show(Page.JoinIp), inMenu);
+            Button(b, L.T("Steam 好友（阶段 2）", "Steam friends (stage 2)"), null, enabled: false);
+            b.End();
+            BottomRow(b, (L.T("关闭", "Close"), Close));
         }
 
-        private static void DrawPickTransport()
+        private static void BuildPickSlot(CustomUIBuilder b)
         {
-            GUILayout.Label(L.T("第 2 步：选择联机方式", "Step 2: choose connection type"), _title);
-            GUILayout.Label(L.T("存档：", "Save: ") + _pickedSlotName, _wrap);
-            GUILayout.Space(8);
-
-            GUILayout.Label(L.T("IP 直连 TCP（同一局域网，或主机做了 TCP 端口转发）", "Direct IP over TCP (same LAN, or host forwards the TCP port)"), _wrap);
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(L.T("端口", "Port"), GUILayout.Width(60));
-            _portText = GUILayout.TextField(_portText ?? "", 6, GUILayout.Width(100));
-            GUILayout.EndHorizontal();
-            if (GUILayout.Button(L.T("用 IP 创建房间并读档", "Host via IP and load the save"), GUILayout.Height(40)))
+            Header(b, L.T("第 1 步：选择存档", "Step 1: choose a save"));
+            b.AddLabel(L.T("主机读取这个存档，两人一起玩。", "The host loads this save and both of you play it."));
+            b.AddSpace(6f);
+            var slots = ListSlots();
+            if (slots.Count == 0)
             {
-                if (int.TryParse(_portText, out int port) && port > 0 && port < 65536)
+                b.AddWarning(L.T("没有找到存档。请先在单人模式下开始一局游戏。", "No saves found. Start a game in single player first."));
+            }
+            else
+            {
+                b.BeginScrollFlexible(200f);
+                foreach (var (id, label) in slots)
                 {
-                    Config.Port.Set(port);
-                    if (CoopSession.HostIp(port))
+                    int slot = id;
+                    string name = label;
+                    b.AddButton(label, () =>
                     {
-                        if (LoadSlot(_pickedSlot)) Close();
-                        else _page = Page.Status;
-                    }
-                    else _page = Page.Status;
+                        _pickedSlot = slot;
+                        _pickedSlotName = name;
+                        Show(Page.PickTransport);
+                    });
                 }
+                b.End();
             }
-
-            GUILayout.Space(12);
-            GUI.enabled = false;
-            GUILayout.Button(L.T("用 Steam 创建房间（阶段 2）", "Host via Steam (stage 2)"), GUILayout.Height(40));
-            GUI.enabled = true;
-
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button(L.T("返回", "Back"), GUILayout.Height(30))) _page = Page.PickSlot;
+            BottomRow(b, (L.T("返回", "Back"), () => Show(Page.Main)));
         }
 
-        private static void DrawJoinIp()
+        private static void BuildPickTransport(CustomUIBuilder b)
         {
-            GUILayout.Label(L.T("IP 加入", "Join by IP"), _title);
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(L.T("地址", "Address"), GUILayout.Width(60));
-            _addressText = GUILayout.TextField(_addressText ?? "", 100);
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(L.T("端口", "Port"), GUILayout.Width(60));
-            _portText = GUILayout.TextField(_portText ?? "", 6, GUILayout.Width(100));
-            GUILayout.EndHorizontal();
-            GUILayout.Space(8);
-            if (GUILayout.Button(L.T("连接", "Connect"), GUILayout.Height(40)))
-            {
-                string addr = (_addressText ?? "").Trim();
-                if (addr.Length > 0 && int.TryParse(_portText, out int port) && port > 0 && port < 65536)
-                {
-                    Config.LastJoinAddress.Set(addr);
-                    Config.Port.Set(port);
-                    CoopSession.JoinIp(addr, port);
-                    _page = Page.Status;
-                }
-            }
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button(L.T("返回", "Back"), GUILayout.Height(30))) _page = Page.Main;
+            Header(b, L.T("第 2 步：选择联机方式", "Step 2: choose how to connect"));
+            b.AddLabel(L.T("存档：", "Save: ") + _pickedSlotName);
+            b.AddSpace(10f);
+
+            b.AddHeader(L.T("IP 直连", "Direct IP"));
+            b.AddLabel(L.T("适合同一局域网，或者主机做了 TCP 端口转发。", "For the same LAN, or when the host forwards the TCP port."));
+            LabeledInput(b, L.T("端口", "Port"), _portText, v => _portText = v, 160f);
+            b.BeginRow(0f, TextAnchor.MiddleCenter);
+            Button(b, L.T("用 IP 创建房间", "Host via IP"), HostIp);
+            b.End();
+
+            b.AddSpace(14f);
+            b.AddHeader(L.T("Steam 好友大厅", "Steam friends lobby"));
+            b.AddLabel(L.T("异地联机，不需要端口转发（阶段 2 开放）。", "Play over the internet without port forwarding (coming in stage 2)."));
+            b.BeginRow(0f, TextAnchor.MiddleCenter);
+            Button(b, L.T("用 Steam 创建房间", "Host via Steam"), null, enabled: false);
+            b.End();
+
+            BottomRow(b, (L.T("返回", "Back"), () => Show(Page.PickSlot)));
         }
 
-        private static void DrawStatus()
+        private static void BuildJoinIp(CustomUIBuilder b)
         {
-            GUILayout.Label(L.T("联机状态", "Co-op status"), _title);
-            GUILayout.Label(CoopSession.StatusDetail, _wrap);
-            if (!string.IsNullOrEmpty(_statusError)) GUILayout.Label(_statusError, _wrap);
-            GUILayout.Space(6);
+            Header(b, L.T("IP 加入", "Join by IP"));
+            b.AddLabel(L.T("填写主机告诉你的地址和端口。", "Enter the address and port the host gave you."));
+            b.AddSpace(6f);
+            LabeledInput(b, L.T("地址", "Address"), _addressText, v => _addressText = v, 320f);
+            LabeledInput(b, L.T("端口", "Port"), _portText, v => _portText = v, 160f);
+            b.AddSpace(8f);
+            b.BeginRow(0f, TextAnchor.MiddleCenter);
+            Button(b, L.T("连接", "Connect"), JoinIp);
+            b.End();
+            BottomRow(b, (L.T("返回", "Back"), () => Show(Page.Main)));
+        }
+
+        private static void BuildStatus(CustomUIBuilder b)
+        {
+            _builtState = CoopSession.State;
+            Header(b, L.T("联机状态", "Co-op status"));
+            _shownStatus = StatusText();
+            b.AddLabel(_shownStatus, "status");
+            if (!string.IsNullOrEmpty(_statusError)) b.AddWarning(_statusError);
 
             if (CoopSession.IsHost)
             {
+                b.AddSpace(8f);
                 if (_localIps == null) _localIps = LocalIPv4();
-                GUILayout.Label(L.T("本机地址（告诉 P2 填这个）：", "This PC's addresses (give one to P2):"), _wrap);
-                foreach (var ip in _localIps) GUILayout.Label($"   {ip} : {Config.Port.Value}", _wrap);
+                b.AddLabel(L.T("本机地址（把其中一个告诉 P2）：", "This PC's addresses (give one to P2):"));
+                foreach (var ip in _localIps) b.AddLabel($"    {ip} : {Config.Port.Value}");
             }
 
-            if (CoopSession.IsConnected)
+            _shownPartner = PartnerText();
+            b.AddSpace(6f);
+            b.AddLabel(_shownPartner, "partner");
+
+            if (CoopSession.IsConnected && CoopSession.IsClient)
             {
-                var r = CoopSession.Remote;
-                GUILayout.Label(L.T($"对方：P{r.PlayerNumber} {r.Name}，在{Sync.Presence.DescribeRemote()}，延迟 {CoopSession.PingMs} ms",
-                                    $"Partner: P{r.PlayerNumber} {r.Name}, in {Sync.Presence.DescribeRemote()}, {CoopSession.PingMs} ms"), _wrap);
-                if (CoopSession.IsClient)
-                    GUILayout.Label(L.T("阶段 1 只同步光标。你可以自己读一个存档进入店面来看对方的光标；联机期间客机不会写入存档。",
-                                        "Stage 1 only syncs cursors. You may load any save to see the partner's cursor in the shop; the client never writes saves while connected."), _small);
+                b.AddSpace(6f);
+                b.AddLabel(L.T("阶段 1 只同步光标。你可以自己读一个存档进店里看对方的光标；联机期间客机不会写入存档。",
+                               "Stage 1 only syncs cursors. Load any save to see your partner's cursor in the shop; the client never writes saves while connected."));
             }
 
             var reject = CoopSession.LastReject;
-            if (reject != null) DrawReject(reject);
+            if (reject != null) BuildReject(b, reject);
 
-            GUILayout.FlexibleSpace();
-            GUILayout.BeginHorizontal();
             if (CoopSession.IsActive)
-            {
-                if (GUILayout.Button(CoopSession.IsHost ? L.T("关闭房间", "Close room") : L.T("断开", "Disconnect"), GUILayout.Height(30)))
-                    CoopSession.Leave("user");
-            }
-            else if (GUILayout.Button(L.T("返回", "Back"), GUILayout.Height(30)))
-            {
-                CoopSession.ClearStatus();
-                _page = Page.Main;
-            }
-            if (GUILayout.Button(L.T("关闭面板", "Close panel"), GUILayout.Height(30))) Close();
-            GUILayout.EndHorizontal();
+                BottomRow(b,
+                    (CoopSession.IsHost ? L.T("关闭房间", "Close room") : L.T("断开", "Disconnect"), () => CoopSession.Leave("user")),
+                    (L.T("关闭面板", "Close panel"), Close));
+            else
+                BottomRow(b,
+                    (L.T("返回", "Back"), () => { CoopSession.ClearStatus(); Show(Page.Main); }),
+                    (L.T("关闭面板", "Close panel"), Close));
         }
 
-        private static void DrawReject(RejectInfo reject)
+        private static void BuildReject(CustomUIBuilder b, RejectInfo reject)
         {
+            b.AddSpace(8f);
             switch (reject.Reason)
             {
                 case RejectReason.GameVersionMismatch:
-                    GUILayout.Label(L.T($"主机的游戏版本：{reject.Host.GameText}\n你的游戏版本：{reject.Local.GameText}\n请两边都更新到同一版本。",
-                                        $"Host game: {reject.Host.GameText}\nYour game: {reject.Local.GameText}\nUpdate both to the same version."), _wrap);
+                    b.AddWarning(L.T("两边的游戏版本不同，请都更新到同一版本。", "Game versions differ; update both to the same version."));
+                    b.AddLabel(L.T("主机：", "Host: ") + reject.Host.GameText);
+                    b.AddLabel(L.T("你：", "You: ") + reject.Local.GameText);
                     break;
                 case RejectReason.ModVersionMismatch:
                 case RejectReason.ProtocolMismatch:
-                    GUILayout.Label(L.T($"主机的联机 mod：v{reject.Host.ModVersion}（协议 {reject.Host.ProtocolVersion}）\n你的联机 mod：v{reject.Local.ModVersion}（协议 {reject.Local.ProtocolVersion}）",
-                                        $"Host co-op mod: v{reject.Host.ModVersion} (protocol {reject.Host.ProtocolVersion})\nYour co-op mod: v{reject.Local.ModVersion} (protocol {reject.Local.ProtocolVersion})"), _wrap);
+                    b.AddWarning(L.T("两边的联机 mod 版本不同。", "The co-op mod versions differ."));
+                    b.AddLabel(L.T("主机：", "Host: ") + $"v{reject.Host.ModVersion}（{L.T("协议", "protocol")} {reject.Host.ProtocolVersion}）");
+                    b.AddLabel(L.T("你：", "You: ") + $"v{reject.Local.ModVersion}（{L.T("协议", "protocol")} {reject.Local.ProtocolVersion}）");
                     break;
                 case RejectReason.ModListMismatch:
-                    GUILayout.Label(L.T("两边的 mod 不一致。请装好或移除下面的 mod，重启游戏后再连接（本 mod 不会自动传输或安装任何 mod）：",
-                                        "Mods differ. Install or remove the mods below, restart the game, then reconnect (this mod never transfers or installs mods):"), _wrap);
-                    _scroll = GUILayout.BeginScrollView(_scroll, GUILayout.Height(220));
-                    foreach (var d in reject.ModDiffs) DrawDiffRow(d);
-                    GUILayout.EndScrollView();
+                    b.AddWarning(L.T("两边的 mod 不一致。请装好或停用下面的 mod，重启游戏后再连接（本 mod 不会自动传输或安装任何 mod）。",
+                                     "Your mods differ. Install or disable the mods below, restart the game, then reconnect (this mod never transfers or installs mods)."));
+                    b.BeginScrollFlexible(160f);
+                    foreach (var d in reject.ModDiffs) BuildDiffRow(b, d);
+                    b.End();
                     break;
             }
         }
 
-        private static void DrawDiffRow(ModDiff d)
+        private static void BuildDiffRow(CustomUIBuilder b, ModDiff d)
         {
             var m = d.Any;
             string what;
             switch (d.Kind)
             {
                 case ModDiffKind.MissingOnJoiner: what = L.T($"你缺少：{m.Name} v{m.Version}", $"You are missing: {m.Name} v{m.Version}"); break;
-                case ModDiffKind.ExtraOnJoiner: what = L.T($"主机没有：{m.Name} v{m.Version}（请移除或禁用）", $"Host doesn't have: {m.Name} v{m.Version} (remove/disable it)"); break;
+                case ModDiffKind.ExtraOnJoiner: what = L.T($"主机没有：{m.Name} v{m.Version}（请停用）", $"Host doesn't have: {m.Name} v{m.Version} (disable it)"); break;
                 default: what = L.T($"版本不同：{m.Name}（主机 v{d.Host.Version}，你 v{d.Joiner.Version}）", $"Version differs: {m.Name} (host v{d.Host.Version}, you v{d.Joiner.Version})"); break;
             }
-            GUILayout.BeginHorizontal();
-            GUILayout.Label($"{what}{(m.FromWorkshop ? L.T("（创意工坊）", " (Workshop)") : L.T("（本地）", " (local)"))}", _wrap);
+            b.BeginRow(8f, TextAnchor.MiddleLeft);
+            b.AddLabel(what);
+            b.Last.SetFlexible(1f, 0f);
             var workshop = d.Host != null && d.Host.FromWorkshop ? d.Host : (d.Joiner != null && d.Joiner.FromWorkshop ? d.Joiner : null);
             if (workshop != null && workshop.WorkshopId != 0)
             {
-                if (GUILayout.Button(L.T("工坊页面", "Workshop"), GUILayout.Width(90))) OpenWorkshopPage(workshop.WorkshopId);
+                ulong wid = workshop.WorkshopId;
+                b.AddButton(L.T("工坊页面", "Workshop"), () => OpenWorkshopPage(wid));
+                b.Last.SetFixedWidth(160f);
             }
-            GUILayout.EndHorizontal();
+            b.End();
+        }
+
+        // ───────────── 文字 ─────────────
+
+        private static string StatusText()
+        {
+            string s = CoopSession.StatusDetail;
+            if (string.IsNullOrEmpty(s))
+                s = CoopSession.IsActive ? "" : L.T("未联机", "Not connected");
+            return s;
+        }
+
+        private static string PartnerText()
+        {
+            if (!CoopSession.IsConnected) return "";
+            var r = CoopSession.Remote;
+            return L.T($"对方：P{r.PlayerNumber} {r.Name}，在{Sync.Presence.DescribeRemote()}，延迟 {CoopSession.PingMs} ms",
+                       $"Partner: P{r.PlayerNumber} {r.Name}, in {Sync.Presence.DescribeRemote()}, {CoopSession.PingMs} ms");
         }
 
         // ───────────── 动作 ─────────────
 
-        private static void RefreshSlots()
+        private static bool TryParsePort(out int port)
         {
-            _slots = new List<SlotRow>();
+            if (int.TryParse((_portText ?? "").Trim(), out port) && port >= 1024 && port <= 65535) return true;
+            _statusError = L.T("端口要在 1024 到 65535 之间。", "Port must be between 1024 and 65535.");
+            return false;
+        }
+
+        private static void HostIp()
+        {
+            _statusError = null;
+            if (!TryParsePort(out int port)) { Show(Page.Status); return; }
+            Config.Port.Set(port);
+            if (CoopSession.HostIp(port) && LoadSlot(_pickedSlot))
+            {
+                Close();
+                return;
+            }
+            Show(Page.Status);
+        }
+
+        private static void JoinIp()
+        {
+            _statusError = null;
+            string addr = (_addressText ?? "").Trim();
+            if (addr.Length == 0)
+            {
+                _statusError = L.T("请填写主机地址。", "Enter the host address.");
+                Show(Page.Status);
+                return;
+            }
+            if (!TryParsePort(out int port)) { Show(Page.Status); return; }
+            Config.LastJoinAddress.Set(addr);
+            Config.Port.Set(port);
+            CoopSession.JoinIp(addr, port);
+            Show(Page.Status);
+        }
+
+        private static List<(int id, string label)> ListSlots()
+        {
+            var list = new List<(int, string)>();
             try
             {
                 foreach (int id in SaveUIManager.GetOrderedSlotIds())
@@ -323,13 +398,14 @@ namespace ProbablyStolenTogether.UI
                     string label = p != null
                         ? L.T($"{name} — 第 {p.dayCount} 天，{p.credit} 信用点", $"{name} — day {p.dayCount}, {p.credit} credits")
                         : $"{name} #{id}";
-                    _slots.Add(new SlotRow { Id = id, Label = label });
+                    list.Add((id, label));
                 }
             }
             catch (Exception e)
             {
                 CoopLog.Error("读取存档列表失败: " + e);
             }
+            return list;
         }
 
         /// <summary>
@@ -350,16 +426,9 @@ namespace ProbablyStolenTogether.UI
             {
                 CoopLog.Error("读档失败: " + e);
                 CoopSession.Leave("load failed");
-                SetStatusError(L.T("读档失败：", "Load failed: ") + e.Message);
+                _statusError = L.T("读档失败：", "Load failed: ") + e.Message;
                 return false;
             }
-        }
-
-        private static string _statusError;
-        private static void SetStatusError(string msg)
-        {
-            _statusError = msg;
-            CoopLog.Warn(msg);
         }
 
         private static void OpenWorkshopPage(ulong workshopId)
@@ -379,6 +448,7 @@ namespace ProbablyStolenTogether.UI
             }
             // 官方 mod 不能自己开浏览器（带计算参数的 OpenURL 会被扫描器标记），叠加层不可用时只显示链接
             _statusError = L.T("Steam 叠加层不可用，请手动打开：", "Steam overlay unavailable; open manually: ") + url;
+            Show(Page.Status);
         }
 
         private static List<string> LocalIPv4()
@@ -400,14 +470,6 @@ namespace ProbablyStolenTogether.UI
             }
             if (list.Count == 0) list.Add("127.0.0.1");
             return list.Distinct().ToList();
-        }
-
-        private static void EnsureStyles()
-        {
-            if (_title != null) return;
-            _title = new GUIStyle(GUI.skin.label) { fontSize = 20, fontStyle = FontStyle.Bold };
-            _wrap = new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 14 };
-            _small = new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 12 };
         }
     }
 }
