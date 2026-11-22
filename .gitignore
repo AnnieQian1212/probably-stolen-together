@@ -14,8 +14,10 @@ level[0-9]*
 UnityPlayer.*
 MonoBleedingEdge/
 
-# 反编译输出
+# 反编译输出（反编译目录放在仓库外的 ..\ps-decompiled\，这里再保险排除一次）
 decompiled/
+ps-decompiled/
+[Ll]ib/
 
 # mod 加载器（BepInEx 等）本地安装文件
 BepInEx/
@@ -39,9 +41,13 @@ packages/
 *.userprefs
 *.DotSettings.user
 
-# 本地配置（如游戏安装路径）
+# 本地配置（游戏安装路径等）
+Directory.Build.props.user
 *.local.props
 local.props
+
+# 状态导出 / 联机调试日志
+coop-dumps/
 
 # ===== 系统文件 =====
 Thumbs.db

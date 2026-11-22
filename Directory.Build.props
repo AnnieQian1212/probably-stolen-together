@@ -1,0 +1,16 @@
+<Project>
+  <!--
+    本机配置放在 Directory.Build.props.user（不提交）。
+    复制 Directory.Build.props.user.example 为 Directory.Build.props.user，填好游戏路径即可。
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)Directory.Build.props.user"
+          Condition="Exists('$(MSBuildThisFileDirectory)Directory.Build.props.user')" />
+
+  <PropertyGroup>
+    <!-- 游戏安装目录（包含 Probably Stolen.exe 的那一层） -->
+    <GameDir Condition="'$(GameDir)' == ''"></GameDir>
+    <GameManagedDir>$(GameDir)\Probably Stolen_Data\Managed</GameManagedDir>
+    <!-- 可选：第二台电脑游戏目录的共享路径，例如 \\MAC\Probably Stolen。留空则不复制 -->
+    <SecondGameDir Condition="'$(SecondGameDir)' == ''"></SecondGameDir>
+  </PropertyGroup>
+</Project>

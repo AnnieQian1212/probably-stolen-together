@@ -1,0 +1,68 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 游戏是 Unity 2021.3 Mono，游戏程序集引用 netstandard 2.1，所以 mod 也用 netstandard2.1 -->
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>ProbablyStolenTogether</AssemblyName>
+    <RootNamespace>ProbablyStolenTogether</RootNamespace>
+    <Version>0.1.0</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <DebugType>portable</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- MelonLoader 的 NuGet 包只有 net35/net472/net6 资产，用 net472 资产做编译引用 -->
+    <AssetTargetFallback>$(AssetTargetFallback);net472</AssetTargetFallback>
+    <!-- 编译引用里 0Harmony 2.4.2（游戏）与 HarmonyX 2.10.2（MelonLoader）版本不同，按高版本统一 -->
+    <NoWarn>$(NoWarn);MSB3277;NU1701</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 仅编译时引用，运行时用游戏目录里安装的 MelonLoader 0.7.3（自带 HarmonyX） -->
+    <PackageReference Include="LavaGang.MelonLoader" Version="0.7.3" ExcludeAssets="runtime" PrivateAssets="all" />
+    <!-- LiteNetLib 运行时需要放到游戏的 UserLibs 文件夹，部署目标会自动复制 -->
+    <PackageReference Include="LiteNetLib" Version="2.1.5" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <!-- 游戏程序集：引用本机游戏目录，不复制、不提交 -->
+  <ItemGroup>
+    <Reference Include="$(GameManagedDir)\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\Assembly-CSharp-firstpass.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\com.rlabrecque.steamworks.net.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\Unity.TextMeshPro.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\Unity.Localization.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.UI.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.UIModule.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.IMGUIModule.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.InputLegacyModule.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.TextRenderingModule.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.Physics2DModule.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.AudioModule.dll" Private="false" />
+  </ItemGroup>
+
+  <Target Name="CoopCheckGameDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(GameDir)' == ''"
+           Text="未设置游戏路径：复制 Directory.Build.props.user.example 为 Directory.Build.props.user，并填写 GameDir。" />
+    <Error Condition="!Exists('$(GameManagedDir)\Assembly-CSharp.dll')"
+           Text="在 $(GameManagedDir) 找不到 Assembly-CSharp.dll，请检查 Directory.Build.props.user 里的 GameDir。" />
+  </Target>
+
+  <!-- 编译后自动部署：mod dll -> Mods，LiteNetLib -> UserLibs；填了 SecondGameDir 的话也复制一份过去 -->
+  <Target Name="CoopDeploy" AfterTargets="Build" Condition="'$(GameDir)' != ''">
+    <ItemGroup>
+      <CoopModFiles Include="$(TargetPath)" />
+      <CoopModFiles Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
+      <CoopLibFiles Include="$(PkgLiteNetLib)\lib\netstandard2.1\LiteNetLib.dll" />
+    </ItemGroup>
+
+    <Copy SourceFiles="@(CoopModFiles)" DestinationFolder="$(GameDir)\Mods" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
+    <Copy SourceFiles="@(CoopLibFiles)" DestinationFolder="$(GameDir)\UserLibs" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
+    <Message Importance="high" Text="[Coop] 已部署到 $(GameDir)" />
+
+    <Copy Condition="'$(SecondGameDir)' != ''" SourceFiles="@(CoopModFiles)" DestinationFolder="$(SecondGameDir)\Mods" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
+    <Copy Condition="'$(SecondGameDir)' != ''" SourceFiles="@(CoopLibFiles)" DestinationFolder="$(SecondGameDir)\UserLibs" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
+    <Message Condition="'$(SecondGameDir)' != ''" Importance="high" Text="[Coop] 已部署到 $(SecondGameDir)" />
+  </Target>
+
+</Project>

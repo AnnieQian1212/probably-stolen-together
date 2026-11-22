@@ -1,0 +1,10 @@
+<Project>
+  <!-- 复制本文件为 Directory.Build.props.user（该文件不会提交），按本机情况修改 -->
+  <PropertyGroup>
+    <!-- 必填：游戏安装目录（包含 Probably Stolen.exe 的那一层） -->
+    <GameDir>D:\Steam\steamapps\common\Probably Stolen</GameDir>
+
+    <!-- 可选：第二台电脑游戏目录的共享路径。填了的话，编译后也会把 mod 复制过去 -->
+    <SecondGameDir></SecondGameDir>
+  </PropertyGroup>
+</Project>
