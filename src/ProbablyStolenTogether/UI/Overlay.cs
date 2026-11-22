@@ -26,8 +26,17 @@ namespace ProbablyStolenTogether.UI
         private static RectTransform _canvasRect;
         private static RectTransform _cursor;
         private static Image _cursorArrow;
-        private static Plate _cursorName, _corner, _status;
+        private static Plate _cursorName, _corner, _status, _toast;
         private static bool _fontIsChinese;
+        private static string _toastText;
+        private static float _toastUntil;
+
+        /// <summary>在屏幕上方显示几秒提示（不联机时也会显示）。</summary>
+        public static void Toast(string text, float seconds = 4f)
+        {
+            _toastText = text;
+            _toastUntil = Time.unscaledTime + seconds;
+        }
 
         /// <summary>IMGUI 备用按钮的缩放（只给 MainMenuButton 的后备方案用）。</summary>
         public static float UiScale => Mathf.Max(1f, Screen.height / 1080f);
@@ -42,8 +51,9 @@ namespace ProbablyStolenTogether.UI
 
         public static void Update()
         {
-            bool show = CoopSession.IsActive || CoopSession.State == SessionState.Rejected || CoopSession.State == SessionState.Failed;
-            if (!show)
+            bool session = CoopSession.IsActive || CoopSession.State == SessionState.Rejected || CoopSession.State == SessionState.Failed;
+            bool toast = Time.unscaledTime < _toastUntil;
+            if (!session && !toast)
             {
                 if (_root != null) _root.SetActive(false);
                 return;
@@ -52,7 +62,11 @@ namespace ProbablyStolenTogether.UI
             _root.SetActive(true);
             RefreshFontIfLocaleChanged();
 
-            UpdateStatus();
+            _toast.Rect.gameObject.SetActive(toast);
+            if (toast && _toast.Text.text != _toastText) _toast.Text.text = _toastText;
+
+            _status.Rect.gameObject.SetActive(session && !CoopPanel.IsOpen);
+            if (session) UpdateStatus();
 
             bool connected = CoopSession.IsConnected;
             bool same = connected && Presence.SameScreenAsRemote();
@@ -70,10 +84,7 @@ namespace ProbablyStolenTogether.UI
 
         private static void UpdateStatus()
         {
-            bool visible = !CoopPanel.IsOpen;
-            _status.Rect.gameObject.SetActive(visible);
-            if (!visible) return;
-
+            if (!_status.Rect.gameObject.activeSelf) return;
             string text;
             switch (CoopSession.State)
             {
@@ -165,6 +176,7 @@ namespace ProbablyStolenTogether.UI
             // 右上角提示、左上角状态条
             _corner = CreatePlate(_root.transform, "Corner", 22f, new Vector2(1, 1), new Vector2(-24, -20));
             _status = CreatePlate(_root.transform, "Status", 18f, new Vector2(0, 1), new Vector2(16, -14));
+            _toast = CreatePlate(_root.transform, "Toast", 20f, new Vector2(0.5f, 1), new Vector2(0, -64));
             return true;
         }
 
@@ -213,7 +225,7 @@ namespace ProbablyStolenTogether.UI
             _fontIsChinese = zh;
             var font = GameFont();
             if (font == null) return;
-            foreach (var p in new[] { _cursorName, _corner, _status }) p.Text.font = font;
+            foreach (var p in new[] { _cursorName, _corner, _status, _toast }) p.Text.font = font;
         }
 
         /// <summary>游戏界面用的字体（按当前语言选，中文会用游戏的中文字体）。</summary>

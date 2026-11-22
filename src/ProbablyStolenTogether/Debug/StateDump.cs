@@ -23,13 +23,16 @@ namespace ProbablyStolenTogether.Debugging
             try
             {
                 string role = CoopSession.IsHost ? "host" : CoopSession.IsClient ? "client" : "solo";
-                string rel = $"dumps/state_{DateTime.Now:yyyyMMdd_HHmmss}_{role}_{reason}.txt";
-                ModHelper.WriteModDataFileText(ModInfo.Id, rel, Build(reason));
-                CoopLog.Info($"状态已导出: {ModHelper.GetModDataFolder(ModInfo.Id)}/{rel}");
+                string file = $"state_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{role}_{reason}.txt";
+                ModHelper.WriteModDataFileText(ModInfo.Id, "dumps/" + file, Build(reason));
+                CoopLog.Info($"状态已导出: {ModHelper.GetModDataFolder(ModInfo.Id)}/dumps/{file}");
+                UI.Overlay.Toast(L.T($"联机状态已导出：ModData\\{ModInfo.Id}\\dumps\\{file}",
+                                     $"Co-op state saved: ModData\\{ModInfo.Id}\\dumps\\{file}"));
             }
             catch (Exception e)
             {
                 CoopLog.Error("导出状态失败: " + e.Message);
+                UI.Overlay.Toast(L.T("导出联机状态失败：", "Failed to save co-op state: ") + e.Message);
             }
         }
 
