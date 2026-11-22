@@ -1,0 +1,450 @@
+using System;
+using System.Collections.Generic;
+using LiteNetLib.Utils;
+using UnityEngine;
+
+namespace ProbablyStolenTogether.Net
+{
+    public enum Role { None, Host, Client }
+
+    public enum SessionState
+    {
+        Idle,
+        Hosting,        // 主机：等待 P2 加入
+        Connecting,     // 客机：正在连接 / 握手
+        Connected,      // 双方握手完成
+        Rejected,       // 客机：被主机拒绝（看 LastReject）
+        Failed,         // 客机：连接失败或断开（看 StatusDetail）
+    }
+
+    public sealed class RemotePlayer
+    {
+        public int PeerId;
+        public string Name = "";
+        public ulong SteamId;
+        public int PlayerNumber; // 1 = 主机，2 = 客机
+        public Color Color;
+        public ScreenKind Screen = ScreenKind.Unknown;
+        public string ScreenDetail = "";
+    }
+
+    /// <summary>被拒绝时客机这边要显示的信息。</summary>
+    public sealed class RejectInfo
+    {
+        public RejectReason Reason;
+        public VersionInfo Host;
+        public VersionInfo Local;
+        public List<ModDiff> ModDiffs = new List<ModDiff>();
+    }
+
+    /// <summary>
+    /// 联机会话：管理角色、传输层、握手和消息分发。最多 2 人。
+    /// 功能模块用 <see cref="On"/> 订阅消息，用 <see cref="Send"/> 发消息。
+    /// </summary>
+    public static class CoopSession
+    {
+        public static readonly Color HostColor = new Color(1f, 0.62f, 0.2f);   // P1 橙色
+        public static readonly Color ClientColor = new Color(0.3f, 0.75f, 1f); // P2 蓝色
+
+        public static Role Role { get; private set; } = Role.None;
+        public static SessionState State { get; private set; } = SessionState.Idle;
+        public static string StatusDetail { get; private set; } = "";
+        public static RejectInfo LastReject { get; private set; }
+        public static RemotePlayer Remote { get; private set; }
+        public static ITransport Transport { get; private set; }
+
+        public static bool IsActive => Role != Role.None;
+        public static bool IsConnected => State == SessionState.Connected && Remote != null;
+        public static bool IsHost => Role == Role.Host;
+        public static bool IsClient => Role == Role.Client;
+
+        public static string LocalName => LocalIdentity.Name;
+        public static Color LocalColor => IsClient ? ClientColor : HostColor;
+        public static int LocalPlayerNumber => IsClient ? 2 : 1;
+        public static int PingMs { get; private set; } = -1;
+
+        /// <summary>握手完成（双方）。</summary>
+        public static event Action Connected;
+        /// <summary>对方断开（双方），参数是原因。</summary>
+        public static event Action<string> RemoteLeft;
+
+        private static readonly Dictionary<MsgType, Action<IMessage>> Handlers = new Dictionary<MsgType, Action<IMessage>>();
+        private static readonly NetDataWriter Writer = new NetDataWriter();
+
+        // 主机：已连上但还没完成握手的 peer → 连上的时间
+        private static readonly Dictionary<int, float> PendingPeers = new Dictionary<int, float>();
+        private static readonly List<int> PeersToDrop = new List<int>();
+        private static float _nextPing;
+        private static bool _prevRunInBackground;
+
+        public static void On(MsgType type, Action<IMessage> handler)
+        {
+            Handlers.TryGetValue(type, out var existing);
+            Handlers[type] = existing + handler;
+        }
+
+        // ───────────── 开始 / 结束 ─────────────
+
+        public static bool HostIp(int port)
+        {
+            if (IsActive) Leave("restart");
+            var t = new LiteNetLibTransport();
+            if (!t.StartHost(port))
+            {
+                StatusDetail = L.T($"无法监听端口 {port}，可能被别的程序占用。", $"Cannot listen on port {port}; it may be in use.");
+                return false;
+            }
+            Begin(Role.Host, t);
+            State = SessionState.Hosting;
+            StatusDetail = L.T($"正在等待 P2 加入（端口 {port}）", $"Waiting for P2 (port {port})");
+            CoopLog.Info($"作为主机开始监听，端口 {port}");
+            return true;
+        }
+
+        public static bool JoinIp(string address, int port)
+        {
+            if (IsActive) Leave("restart");
+            var t = new LiteNetLibTransport();
+            Begin(Role.Client, t);
+            State = SessionState.Connecting;
+            StatusDetail = L.T($"正在连接 {address}:{port} …", $"Connecting to {address}:{port}…");
+            CoopLog.Info($"作为客机连接 {address}:{port}");
+            if (!t.Connect(address, port))
+            {
+                Fail(L.T("网络初始化失败", "Network init failed"));
+                return false;
+            }
+            return true;
+        }
+
+        private static void Begin(Role role, ITransport transport)
+        {
+            Role = role;
+            Transport = transport;
+            Remote = null;
+            LastReject = null;
+            PendingPeers.Clear();
+            transport.PeerConnected += OnPeerConnected;
+            transport.PeerDisconnected += OnPeerDisconnected;
+            transport.DataReceived += OnData;
+
+            // 联机期间后台也要保持运行和正常帧率（主机切到后台时同步不能变慢）
+            _prevRunInBackground = Application.runInBackground;
+            Application.runInBackground = true;
+            try { EmporiumOption.Instance?.ApplyFpsCap(); } catch { }
+        }
+
+        // 网络事件回调里不能直接关闭传输层，推迟到这一轮 Poll 结束后再关
+        private static bool _inPoll;
+        private static string _pendingLeaveReason;
+        private static SessionState? _pendingFinalState;
+        private static string _pendingFinalDetail;
+
+        /// <summary>主动离开或关闭房间。</summary>
+        public static void Leave(string reason = "user")
+        {
+            if (!IsActive) return;
+            if (_inPoll)
+            {
+                _pendingLeaveReason = reason;
+                return;
+            }
+            CoopLog.Info($"结束联机会话（{reason}）");
+            var t = Transport;
+            Transport = null;
+            Role = Role.None;
+            State = SessionState.Idle;
+            Remote = null;
+            PendingPeers.Clear();
+            PingMs = -1;
+            if (t != null)
+            {
+                t.PeerConnected -= OnPeerConnected;
+                t.PeerDisconnected -= OnPeerDisconnected;
+                t.DataReceived -= OnData;
+                try { t.Shutdown(); } catch (Exception e) { CoopLog.Warn("关闭网络时出错: " + e.Message); }
+            }
+            Application.runInBackground = _prevRunInBackground;
+            try { EmporiumOption.Instance?.ApplyFpsCap(); } catch { }
+
+            if (_pendingFinalState.HasValue)
+            {
+                State = _pendingFinalState.Value;
+                StatusDetail = _pendingFinalDetail ?? "";
+            }
+            _pendingFinalState = null;
+            _pendingFinalDetail = null;
+        }
+
+        /// <summary>客机：结束会话，但保留失败/拒绝信息给界面显示（LastReject 不清空）。</summary>
+        private static void Fail(string detail)
+        {
+            _pendingFinalState = LastReject != null ? SessionState.Rejected : SessionState.Failed;
+            _pendingFinalDetail = detail;
+            StatusDetail = detail;
+            Leave("failed");
+        }
+
+        public static void ClearStatus()
+        {
+            if (IsActive) return;
+            State = SessionState.Idle;
+            StatusDetail = "";
+            LastReject = null;
+        }
+
+        // ───────────── 每帧 ─────────────
+
+        public static void Update()
+        {
+            if (Transport == null) return;
+            _inPoll = true;
+            try { Transport.Poll(); }
+            catch (Exception e) { CoopLog.Error("网络轮询出错: " + e); }
+            finally { _inPoll = false; }
+            if (_pendingLeaveReason != null)
+            {
+                string r = _pendingLeaveReason;
+                _pendingLeaveReason = null;
+                Leave(r);
+                return;
+            }
+
+            float now = Time.unscaledTime;
+
+            // 主机：握手超时
+            if (IsHost && PendingPeers.Count > 0)
+            {
+                PeersToDrop.Clear();
+                foreach (var kv in PendingPeers)
+                    if (now - kv.Value > 10f) PeersToDrop.Add(kv.Key);
+                foreach (int peer in PeersToDrop)
+                {
+                    CoopLog.Warn($"peer {peer} 10 秒内没有完成握手，断开");
+                    PendingPeers.Remove(peer);
+                    Transport.DisconnectPeer(peer);
+                }
+            }
+
+            if (IsConnected && now >= _nextPing)
+            {
+                _nextPing = now + 2f;
+                Send(new PingMsg { SentAt = Time.realtimeSinceStartupAsDouble }, Delivery.Unreliable);
+                int transportPing = Transport.GetPing(Remote.PeerId);
+                if (transportPing >= 0) PingMs = transportPing;
+            }
+        }
+
+        // ───────────── 发送 ─────────────
+
+        /// <summary>发给对方（主机发给客机，客机发给主机）。</summary>
+        public static void Send(IMessage msg, Delivery delivery)
+        {
+            if (Transport == null || Remote == null) return;
+            SendTo(Remote.PeerId, msg, delivery);
+        }
+
+        private static void SendTo(int peerId, IMessage msg, Delivery delivery)
+        {
+            Writer.Reset();
+            Writer.Put((byte)msg.Type);
+            msg.Write(Writer);
+            Transport.Send(peerId, Writer.Data, 0, Writer.Length, delivery);
+        }
+
+        // ───────────── 传输层事件 ─────────────
+
+        private static void OnPeerConnected(int peerId)
+        {
+            if (IsHost)
+            {
+                CoopLog.Info($"peer {peerId} 已连接，等待握手");
+                PendingPeers[peerId] = Time.unscaledTime;
+            }
+            else
+            {
+                CoopLog.Info("已连上主机，发送握手");
+                StatusDetail = L.T("已连上，正在校验版本和 mod 列表…", "Connected, checking versions and mods…");
+                SendTo(peerId, BuildHello(), Delivery.Reliable);
+            }
+        }
+
+        private static void OnPeerDisconnected(int peerId, string reason)
+        {
+            if (IsHost)
+            {
+                PendingPeers.Remove(peerId);
+                if (Remote != null && Remote.PeerId == peerId)
+                {
+                    string name = Remote.Name;
+                    CoopLog.Warn($"P2 {name} 断开: {reason}");
+                    Remote = null;
+                    State = SessionState.Hosting;
+                    StatusDetail = L.T($"P2 {name} 已断开（{reason}），等待重新加入", $"P2 {name} left ({reason}); waiting");
+                    RemoteLeft?.Invoke(reason);
+                }
+            }
+            else
+            {
+                bool wasConnected = IsConnected;
+                CoopLog.Warn($"与主机的连接断开: {reason}");
+                if (wasConnected) RemoteLeft?.Invoke(reason);
+                if (State == SessionState.Rejected || LastReject != null)
+                    Fail(StatusDetail);
+                else if (wasConnected)
+                    Fail(L.T($"主机已断开（{reason}）", $"Host disconnected ({reason})"));
+                else
+                    Fail(L.T($"连接失败（{reason}）。请检查地址、端口和防火墙。", $"Connection failed ({reason}). Check address, port and firewall."));
+            }
+        }
+
+        private static void OnData(int peerId, byte[] data, int offset, int length)
+        {
+            if (length < 1) return;
+            var reader = new NetDataReader(data, offset, length);
+            var type = (MsgType)reader.GetByte();
+            var msg = Protocol.Create(type);
+            if (msg == null)
+            {
+                CoopLog.Warn($"收到未知消息类型 {(byte)type}，忽略");
+                return;
+            }
+            try { msg.Read(reader); }
+            catch (Exception e)
+            {
+                CoopLog.Error($"解析消息 {type} 失败: {e.Message}");
+                return;
+            }
+
+            switch (type)
+            {
+                case MsgType.Hello: if (IsHost) HandleHello(peerId, (HelloMsg)msg); return;
+                case MsgType.Welcome: if (IsClient) HandleWelcome(peerId, (WelcomeMsg)msg); return;
+                case MsgType.Reject: if (IsClient) HandleReject((RejectMsg)msg); return;
+                case MsgType.Ping: SendTo(peerId, new PongMsg { SentAt = ((PingMsg)msg).SentAt }, Delivery.Unreliable); return;
+                case MsgType.Pong: PingMs = (int)((Time.realtimeSinceStartupAsDouble - ((PongMsg)msg).SentAt) * 1000); return;
+            }
+
+            // 握手完成之前不处理其他消息
+            if (!IsConnected || peerId != Remote.PeerId) return;
+            if (Handlers.TryGetValue(type, out var handler))
+            {
+                try { handler(msg); }
+                catch (Exception e) { CoopLog.Error($"处理消息 {type} 出错: {e}"); }
+            }
+        }
+
+        // ───────────── 握手 ─────────────
+
+        public static VersionInfo LocalVersions() => new VersionInfo
+        {
+            ProtocolVersion = Protocol.Version,
+            ModVersion = ModInfo.Version,
+            GameVersion = Application.version,
+            InternalVersion = GameVersion.InternalVersion,
+        };
+
+        private static HelloMsg BuildHello() => new HelloMsg
+        {
+            Versions = LocalVersions(),
+            PlayerName = LocalIdentity.Name,
+            SteamId = LocalIdentity.SteamId,
+            Mods = ModInventory.CollectLocal(),
+        };
+
+        private static void HandleHello(int peerId, HelloMsg hello)
+        {
+            PendingPeers.Remove(peerId);
+            var local = LocalVersions();
+            var hostMods = ModInventory.CollectLocal();
+            RejectReason? reason = null;
+
+            if (Remote != null) reason = RejectReason.RoomFull;
+            else if (hello.Versions.ProtocolVersion != Protocol.Version) reason = RejectReason.ProtocolMismatch;
+            else if (hello.Versions.ModVersion != local.ModVersion) reason = RejectReason.ModVersionMismatch;
+            else if (hello.Versions.GameVersion != local.GameVersion || hello.Versions.InternalVersion != local.InternalVersion) reason = RejectReason.GameVersionMismatch;
+            else
+            {
+                var diffs = ModInventory.Compare(hostMods, hello.Mods);
+                if (diffs.Count > 0)
+                {
+                    reason = RejectReason.ModListMismatch;
+                    CoopLog.Warn($"{hello.PlayerName} 的 mod 列表和主机不同（{diffs.Count} 处差异）:");
+                    foreach (var d in diffs) CoopLog.Warn($"  {d.Kind}: {d.Any}");
+                }
+            }
+
+            if (reason.HasValue)
+            {
+                CoopLog.Warn($"拒绝 {hello.PlayerName}（peer {peerId}）: {reason.Value}；对方游戏 {hello.Versions.GameText}，mod v{hello.Versions.ModVersion}，协议 {hello.Versions.ProtocolVersion}");
+                SendTo(peerId, new RejectMsg { Reason = reason.Value, HostVersions = local, HostMods = hostMods }, Delivery.Reliable);
+                // 给对方一点时间收到拒绝消息再断开
+                MelonLoader.MelonCoroutines.Start(DisconnectLater(peerId, 1.5f));
+                if (Remote == null)
+                    StatusDetail = L.T($"拒绝了 {hello.PlayerName} 的加入：{RejectText(reason.Value)}", $"Rejected {hello.PlayerName}: {RejectText(reason.Value)}");
+                return;
+            }
+
+            Remote = new RemotePlayer
+            {
+                PeerId = peerId,
+                Name = string.IsNullOrEmpty(hello.PlayerName) ? "P2" : hello.PlayerName,
+                SteamId = hello.SteamId,
+                PlayerNumber = 2,
+                Color = ClientColor,
+            };
+            State = SessionState.Connected;
+            StatusDetail = L.T($"P2 {Remote.Name} 已加入", $"P2 {Remote.Name} joined");
+            CoopLog.Info($"P2 {Remote.Name} 握手完成（peer {peerId}，SteamID {hello.SteamId}）");
+            SendTo(peerId, new WelcomeMsg { HostName = LocalIdentity.Name, HostSteamId = LocalIdentity.SteamId }, Delivery.Reliable);
+            Connected?.Invoke();
+        }
+
+        private static System.Collections.IEnumerator DisconnectLater(int peerId, float seconds)
+        {
+            yield return new WaitForSecondsRealtime(seconds);
+            if (Transport != null && (Remote == null || Remote.PeerId != peerId)) Transport.DisconnectPeer(peerId);
+        }
+
+        private static void HandleWelcome(int peerId, WelcomeMsg welcome)
+        {
+            Remote = new RemotePlayer
+            {
+                PeerId = peerId,
+                Name = string.IsNullOrEmpty(welcome.HostName) ? "P1" : welcome.HostName,
+                SteamId = welcome.HostSteamId,
+                PlayerNumber = 1,
+                Color = HostColor,
+            };
+            State = SessionState.Connected;
+            StatusDetail = L.T($"已加入 P1 {Remote.Name} 的房间", $"Joined P1 {Remote.Name}");
+            CoopLog.Info($"握手完成，主机是 {Remote.Name}（SteamID {welcome.HostSteamId}）");
+            Connected?.Invoke();
+        }
+
+        private static void HandleReject(RejectMsg reject)
+        {
+            var info = new RejectInfo { Reason = reject.Reason, Host = reject.HostVersions, Local = LocalVersions() };
+            if (reject.Reason == RejectReason.ModListMismatch)
+                info.ModDiffs = ModInventory.Compare(reject.HostMods, ModInventory.CollectLocal());
+            CoopLog.Warn($"被主机拒绝: {reject.Reason}；主机游戏 {reject.HostVersions.GameText}，mod v{reject.HostVersions.ModVersion}");
+            foreach (var d in info.ModDiffs) CoopLog.Warn($"  {d.Kind}: {d.Any}");
+            LastReject = info;
+            Fail(RejectText(reject.Reason));
+        }
+
+        public static string RejectText(RejectReason r)
+        {
+            switch (r)
+            {
+                case RejectReason.RoomFull: return L.T("房间已满（最多 2 人）", "Room is full (2 players max)");
+                case RejectReason.ProtocolMismatch: return L.T("联机 mod 的协议版本不同", "Co-op protocol version differs");
+                case RejectReason.ModVersionMismatch: return L.T("联机 mod 版本不同", "Co-op mod version differs");
+                case RejectReason.GameVersionMismatch: return L.T("游戏版本不同", "Game version differs");
+                case RejectReason.ModListMismatch: return L.T("两边的 mod 列表不同", "Mod lists differ");
+                case RejectReason.HandshakeTimeout: return L.T("握手超时", "Handshake timed out");
+                default: return r.ToString();
+            }
+        }
+    }
+}

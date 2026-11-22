@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 不依赖游戏的网络冒烟测试：直接编译 mod 里的协议和 LiteNetLib 传输层源码，在本机回环地址上跑一遍握手和光标消息 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="LiteNetLib" Version="2.1.5" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\ProbablyStolenTogether\Net\Protocol.cs" Link="Mod\Protocol.cs" />
+    <Compile Include="..\..\src\ProbablyStolenTogether\Net\ITransport.cs" Link="Mod\ITransport.cs" />
+    <Compile Include="..\..\src\ProbablyStolenTogether\Net\LiteNetLibTransport.cs" Link="Mod\LiteNetLibTransport.cs" />
+  </ItemGroup>
+</Project>
