@@ -118,7 +118,7 @@
   - 笔记本；
   - 物品 tooltip 里的成色、纯度、耐久等鉴定行；
   - 化学、水质扫描器。
-- 【待确认 Q2】有些信息没法对另一方完全隐藏，见第 17 节。
+- 价格、估值和对话照常显示给两个人，不做隐藏。另一方从价格变化或质问顾客的对话里推断出鉴定结果是可以接受的（Q2 已确认）。
 
 ## 11. 随机事件和后台模拟
 
@@ -177,17 +177,9 @@
   - "从好友列表加入游戏"两种情况下都能用，不受影响。
 - 需要你确认：可以接受这个降级方案吗？
 
-**Q2. 鉴定结果对另一方不能完全保密。**
-- 问题：瑕疵被发现后（比如当面质问顾客成功），会改变物品价格和顾客的反应，这是游戏逻辑，两人共享。所以另一方能从下面这些地方推断出鉴定结果：
-  - 交易平板上的价格变化；
-  - 质问顾客的对话（对话是共享界面）；
-  - 物品 tooltip 的估值。
-- 建议方案：
-  - 只隐藏明确的鉴定信息：真假、成色、瑕疵列表、扫描结果。
-  - 价格照常显示给两个人，因为成交要用。
-  - 质问对话照常共享。
-  - tooltip 里受瑕疵影响的估值，对没鉴定过的人显示"未鉴定时的估值"。
-- 需要你确认：可以接受吗？
+**Q2. 鉴定结果对另一方不能完全保密。** ✅ 已确认（2026-11-22）
+- 另一方能从价格变化、质问顾客的对话、tooltip 估值推断出鉴定结果，这可以接受。
+- 做法：只隐藏明确的鉴定信息（真假、成色、瑕疵列表、扫描结果）；价格、估值、对话照常共享。
 
 ---
 
@@ -204,7 +196,7 @@
 | 7 | 空格跳过对话 | 写明原版行为：打字中一句显示完整并立即触发这句的结束动作；显示完则下一句；不会跳过整段对话 | `DialogUIManager.OnAdvancePressed`、`OnCurrentTextDisplayed` |
 | 8 | 物品旋转同步 | 只在拖动中能旋转（E/Q/滚轮/F/R），放下后保存朝向 | `ItemMouseDragHandler`、`GameItemElement.tempShape`、`modifiedShape.orientation/flipped` |
 | 9 | 鉴定：把放大镜拖到物品上 | 放大镜是物品，拖到物品上或选中后点击都会触发；"放大镜看顾客"是另一回事 | `ToolDirectory` "magnifier"、`GameItem.Target`、`InspectionUIManager.OnInspectItem`；`StoreMagnifyingGlass` |
-| 10 | 鉴定信息只对鉴定者显示 | 列出所有显示鉴定信息的位置；瑕疵揭穿状态影响价格和顾客反应，必须共享，只在显示层过滤（另见 Q2） | `ItemFeature.isFeatureExposed` → `GetCurrentValueMod` → `AccumulateFeatureStages`；`StoreClient` 读取 exposure |
+| 10 | 鉴定信息只对鉴定者显示 | 列出所有显示鉴定信息的位置；瑕疵揭穿状态影响价格和顾客反应，必须共享，只在显示层过滤明确的鉴定信息；价格、估值、对话照常共享（Q2 已确认） | `ItemFeature.isFeatureExposed` → `GetCurrentValueMod` → `AccumulateFeatureStages`；`StoreClient` 读取 exposure |
 | 11 | 窗口只在点开的人那边打开 | 区分个人窗口和共享界面（对话、交易平板、结算、地图投票）；没有对应物品的界面改为在角落显示"P2 在看 xxx" | 三套窗口系统：`PixelWindow`、`CustomUIManager`、各 `XxxUIManager` |
 | 12 | 房租和每日结算照常进行，两人看到同样的结算画面 | 房租是房东上门、在对话里付，按对话选项规则；每日结算是夜间服务平板，两边同时打开 | `StoreClientManager.CheckRentDay`、`PlayerStore.OnRentPaid`；`EndOfDayUIManager` |
 | 13 | 进入下一天需要两个人都点"准备" | 结算平板上的"结束这一天"按钮改为"准备"，两人都准备后主机执行原版换日 | `EndOfDayUIManager.OnEndDayButtonClick` |

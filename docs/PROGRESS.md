@@ -1,4 +1,4 @@
-# 进度（PROGRESS）
+﻿# 进度（PROGRESS）
 
 规格以 [SPEC.md](SPEC.md) 为准，游戏系统细节见 [GAME_SYSTEMS.md](GAME_SYSTEMS.md)。
 
@@ -6,7 +6,7 @@
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| 0 | 准备：环境、反编译、GAME_SYSTEMS.md、SPEC.md、项目骨架 | ✅ 完成，等你确认 SPEC 的待确认项 Q1、Q2 |
+| 0 | 准备：环境、反编译、GAME_SYSTEMS.md、SPEC.md、项目骨架 | ✅ 完成，等你确认 SPEC 的待确认项 Q1（Q2 已确认） |
 | 1 | 网络层接口 + LiteNetLib；连接校验；光标同步、名字和颜色 | ⏳ 未开始 |
 | 2 | Steam 大厅、好友邀请、从好友列表"加入游戏" | ⏳ |
 | 3 | 主机权威框架；营业阶段同步；顾客、对话、选项、推进对话 | ⏳ |
