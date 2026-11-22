@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using LiteNetLib.Utils;
 
 namespace ProbablyStolenTogether.Net
 {
@@ -13,8 +12,8 @@ namespace ProbablyStolenTogether.Net
     {
         public const int Version = 1;
 
-        /// <summary>LiteNetLib 的连接密钥，过滤掉不是本 mod 的连接。</summary>
-        public const string ConnectKey = "ProbablyStolenTogether";
+        /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
+        public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
 
         public static IMessage Create(MsgType type)
         {
@@ -51,24 +50,23 @@ namespace ProbablyStolenTogether.Net
     public interface IMessage
     {
         MsgType Type { get; }
-        void Write(NetDataWriter w);
-        void Read(NetDataReader r);
+        void Write(NetWriter w);
+        void Read(NetReader r);
     }
 
     // ───────────── 公共数据结构 ─────────────
 
+    /// <summary>mod 种类。目前只有官方 mod；保留字段是为了以后可能加别的来源时不用改协议格式。</summary>
     public enum ModKind : byte
     {
-        MelonMod = 0,
-        MelonPlugin = 1,
         Official = 2,
     }
 
     /// <summary>参与比较的一个 mod。Key = 种类 + Id。</summary>
     public sealed class ModEntry
     {
-        public ModKind Kind;
-        public string Id = "";       // MelonLoader：mod 名字；官方 mod：manifest ID
+        public ModKind Kind = ModKind.Official;
+        public string Id = "";       // 官方 mod 的 manifest ID
         public string Name = "";
         public string Version = "";
         public bool FromWorkshop;
@@ -76,7 +74,7 @@ namespace ProbablyStolenTogether.Net
 
         public string Key => (int)Kind + ":" + Id;
 
-        public void Write(NetDataWriter w)
+        public void Write(NetWriter w)
         {
             w.Put((byte)Kind);
             w.Put(Id ?? "");
@@ -86,7 +84,7 @@ namespace ProbablyStolenTogether.Net
             w.Put(WorkshopId);
         }
 
-        public static ModEntry Read(NetDataReader r) => new ModEntry
+        public static ModEntry Read(NetReader r) => new ModEntry
         {
             Kind = (ModKind)r.GetByte(),
             Id = r.GetString(),
@@ -101,13 +99,13 @@ namespace ProbablyStolenTogether.Net
 
     internal static class WireUtil
     {
-        public static void PutMods(this NetDataWriter w, List<ModEntry> mods)
+        public static void PutMods(this NetWriter w, List<ModEntry> mods)
         {
             w.Put((ushort)mods.Count);
             foreach (var m in mods) m.Write(w);
         }
 
-        public static List<ModEntry> GetMods(this NetDataReader r)
+        public static List<ModEntry> GetMods(this NetReader r)
         {
             int n = r.GetUShort();
             var list = new List<ModEntry>(n);
@@ -124,7 +122,7 @@ namespace ProbablyStolenTogether.Net
         public string GameVersion = "";       // Application.version，例如 0.46D
         public string InternalVersion = "";   // PlayerStore.VERSION_NUMBER，例如 VERSION 100-Rev13
 
-        public void Write(NetDataWriter w)
+        public void Write(NetWriter w)
         {
             w.Put(ProtocolVersion);
             w.Put(ModVersion ?? "");
@@ -132,7 +130,7 @@ namespace ProbablyStolenTogether.Net
             w.Put(InternalVersion ?? "");
         }
 
-        public static VersionInfo Read(NetDataReader r) => new VersionInfo
+        public static VersionInfo Read(NetReader r) => new VersionInfo
         {
             ProtocolVersion = r.GetInt(),
             ModVersion = r.GetString(),
@@ -153,7 +151,7 @@ namespace ProbablyStolenTogether.Net
         public ulong SteamId;
         public List<ModEntry> Mods = new List<ModEntry>();
 
-        public void Write(NetDataWriter w)
+        public void Write(NetWriter w)
         {
             // 协议版本放在最前面，即使以后格式变了，主机也能先读出版本号再拒绝
             Versions.Write(w);
@@ -162,7 +160,7 @@ namespace ProbablyStolenTogether.Net
             w.PutMods(Mods);
         }
 
-        public void Read(NetDataReader r)
+        public void Read(NetReader r)
         {
             Versions = VersionInfo.Read(r);
             if (Versions.ProtocolVersion != Protocol.Version) return; // 格式可能不同，后面不读
@@ -178,8 +176,8 @@ namespace ProbablyStolenTogether.Net
         public string HostName = "";
         public ulong HostSteamId;
 
-        public void Write(NetDataWriter w) { w.Put(HostName ?? ""); w.Put(HostSteamId); }
-        public void Read(NetDataReader r) { HostName = r.GetString(); HostSteamId = r.GetULong(); }
+        public void Write(NetWriter w) { w.Put(HostName ?? ""); w.Put(HostSteamId); }
+        public void Read(NetReader r) { HostName = r.GetString(); HostSteamId = r.GetULong(); }
     }
 
     public enum RejectReason : byte
@@ -199,14 +197,14 @@ namespace ProbablyStolenTogether.Net
         public VersionInfo HostVersions = new VersionInfo();
         public List<ModEntry> HostMods = new List<ModEntry>();
 
-        public void Write(NetDataWriter w)
+        public void Write(NetWriter w)
         {
             w.Put((byte)Reason);
             HostVersions.Write(w);
             w.PutMods(HostMods);
         }
 
-        public void Read(NetDataReader r)
+        public void Read(NetReader r)
         {
             Reason = (RejectReason)r.GetByte();
             HostVersions = VersionInfo.Read(r);
@@ -220,16 +218,16 @@ namespace ProbablyStolenTogether.Net
     {
         public MsgType Type => MsgType.Ping;
         public double SentAt;
-        public void Write(NetDataWriter w) => w.Put(SentAt);
-        public void Read(NetDataReader r) => SentAt = r.GetDouble();
+        public void Write(NetWriter w) => w.Put(SentAt);
+        public void Read(NetReader r) => SentAt = r.GetDouble();
     }
 
     public sealed class PongMsg : IMessage
     {
         public MsgType Type => MsgType.Pong;
         public double SentAt;
-        public void Write(NetDataWriter w) => w.Put(SentAt);
-        public void Read(NetDataReader r) => SentAt = r.GetDouble();
+        public void Write(NetWriter w) => w.Put(SentAt);
+        public void Read(NetReader r) => SentAt = r.GetDouble();
     }
 
     // ───────────── 玩家存在感 ─────────────
@@ -254,8 +252,8 @@ namespace ProbablyStolenTogether.Net
         public ScreenKind Screen;
         public string Detail = "";   // 外出地点名等
 
-        public void Write(NetDataWriter w) { w.Put((byte)Screen); w.Put(Detail ?? ""); }
-        public void Read(NetDataReader r) { Screen = (ScreenKind)r.GetByte(); Detail = r.GetString(); }
+        public void Write(NetWriter w) { w.Put((byte)Screen); w.Put(Detail ?? ""); }
+        public void Read(NetReader r) { Screen = (ScreenKind)r.GetByte(); Detail = r.GetString(); }
     }
 
     /// <summary>光标位置：游戏区归一化坐标（0..1，原点在左下），和分辨率、黑边无关。</summary>
@@ -265,7 +263,7 @@ namespace ProbablyStolenTogether.Net
         public float U, V;
         public bool InGameArea;
 
-        public void Write(NetDataWriter w)
+        public void Write(NetWriter w)
         {
             // 用 ushort 量化，精度 1/65535 足够
             w.Put((ushort)(Math.Max(0f, Math.Min(1f, U)) * 65535f));
@@ -273,7 +271,7 @@ namespace ProbablyStolenTogether.Net
             w.Put(InGameArea);
         }
 
-        public void Read(NetDataReader r)
+        public void Read(NetReader r)
         {
             U = r.GetUShort() / 65535f;
             V = r.GetUShort() / 65535f;

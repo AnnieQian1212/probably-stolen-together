@@ -1,29 +1,30 @@
-using MelonLoader;
 using UnityEngine;
 
 namespace ProbablyStolenTogether
 {
-    /// <summary>MelonPreferences：保存在 UserData/MelonPreferences.cfg 的 [ProbablyStolenTogether] 段。</summary>
+    /// <summary>
+    /// 设置：用游戏自带的 ModConfig，出现在"模组"菜单里本 mod 的设置中，
+    /// 保存在 LocalLow\...\ModConfigs\probably_stolen_together.json。
+    /// </summary>
     internal static class Config
     {
-        private static MelonPreferences_Category _cat;
+        private const string Section = "network";
+        private const string KeysSection = "keys";
 
-        public static MelonPreferences_Entry<int> Port;
-        public static MelonPreferences_Entry<string> LastJoinAddress;
-        public static MelonPreferences_Entry<KeyCode> DumpKey;
-        public static MelonPreferences_Entry<KeyCode> PanelKey;
-        public static MelonPreferences_Entry<int> CursorSendRate;
+        public static ConfigEntry<int> Port;
+        public static ConfigEntry<string> LastJoinAddress;
+        public static ConfigEntry<int> CursorSendRate;
+        public static ConfigEntry<KeyCode> PanelKey;
+        public static ConfigEntry<KeyCode> DumpKey;
 
         public static void Init()
         {
-            _cat = MelonPreferences.CreateCategory("ProbablyStolenTogether", "Probably Stolen Together");
-            Port = _cat.CreateEntry("Port", 7777, "IP 直连端口 / IP port");
-            LastJoinAddress = _cat.CreateEntry("LastJoinAddress", "127.0.0.1", "上次加入的地址 / Last join address");
-            DumpKey = _cat.CreateEntry("DumpKey", KeyCode.F8, "导出状态的按键 / State dump key");
-            PanelKey = _cat.CreateEntry("PanelKey", KeyCode.F7, "打开联机面板的按键 / Co-op panel key");
-            CursorSendRate = _cat.CreateEntry("CursorSendRate", 20, "光标每秒同步次数 / Cursor updates per second");
+            var cfg = ModConfig.For(ModInfo.Id);
+            Port = cfg.Define("port", 7777, Section, () => L.T("IP 直连端口（TCP）", "Direct IP port (TCP)"), 1024, 65535);
+            LastJoinAddress = cfg.Define("last_join_address", "127.0.0.1", Section, () => L.T("上次加入的地址", "Last join address"));
+            CursorSendRate = cfg.Define("cursor_rate", 20, Section, () => L.T("光标每秒同步次数", "Cursor updates per second"), 5, 60);
+            PanelKey = cfg.DefineEnum("panel_key", KeyCode.F7, KeysSection, () => L.T("打开联机面板", "Open co-op panel"));
+            DumpKey = cfg.DefineEnum("dump_key", KeyCode.F8, KeysSection, () => L.T("导出联机状态", "Dump co-op state"));
         }
-
-        public static void Save() => _cat?.SaveToFile(false);
     }
 }

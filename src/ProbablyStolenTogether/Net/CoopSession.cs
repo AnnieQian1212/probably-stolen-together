@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using LiteNetLib.Utils;
 using UnityEngine;
 
 namespace ProbablyStolenTogether.Net
@@ -69,7 +68,7 @@ namespace ProbablyStolenTogether.Net
         public static event Action<string> RemoteLeft;
 
         private static readonly Dictionary<MsgType, Action<IMessage>> Handlers = new Dictionary<MsgType, Action<IMessage>>();
-        private static readonly NetDataWriter Writer = new NetDataWriter();
+        private static readonly NetWriter Writer = new NetWriter();
 
         // 主机：已连上但还没完成握手的 peer → 连上的时间
         private static readonly Dictionary<int, float> PendingPeers = new Dictionary<int, float>();
@@ -88,7 +87,7 @@ namespace ProbablyStolenTogether.Net
         public static bool HostIp(int port)
         {
             if (IsActive) Leave("restart");
-            var t = new LiteNetLibTransport();
+            var t = new TcpTransport();
             if (!t.StartHost(port))
             {
                 StatusDetail = L.T($"无法监听端口 {port}，可能被别的程序占用。", $"Cannot listen on port {port}; it may be in use.");
@@ -104,7 +103,7 @@ namespace ProbablyStolenTogether.Net
         public static bool JoinIp(string address, int port)
         {
             if (IsActive) Leave("restart");
-            var t = new LiteNetLibTransport();
+            var t = new TcpTransport();
             Begin(Role.Client, t);
             State = SessionState.Connecting;
             StatusDetail = L.T($"正在连接 {address}:{port} …", $"Connecting to {address}:{port}…");
@@ -301,7 +300,7 @@ namespace ProbablyStolenTogether.Net
         private static void OnData(int peerId, byte[] data, int offset, int length)
         {
             if (length < 1) return;
-            var reader = new NetDataReader(data, offset, length);
+            var reader = new NetReader(data, offset, length);
             var type = (MsgType)reader.GetByte();
             var msg = Protocol.Create(type);
             if (msg == null)
@@ -341,7 +340,7 @@ namespace ProbablyStolenTogether.Net
             ProtocolVersion = Protocol.Version,
             ModVersion = ModInfo.Version,
             GameVersion = Application.version,
-            InternalVersion = GameVersion.InternalVersion,
+            InternalVersion = PlayerStore.VERSION,
         };
 
         private static HelloMsg BuildHello() => new HelloMsg
@@ -379,7 +378,12 @@ namespace ProbablyStolenTogether.Net
                 CoopLog.Warn($"拒绝 {hello.PlayerName}（peer {peerId}）: {reason.Value}；对方游戏 {hello.Versions.GameText}，mod v{hello.Versions.ModVersion}，协议 {hello.Versions.ProtocolVersion}");
                 SendTo(peerId, new RejectMsg { Reason = reason.Value, HostVersions = local, HostMods = hostMods }, Delivery.Reliable);
                 // 给对方一点时间收到拒绝消息再断开
-                MelonLoader.MelonCoroutines.Start(DisconnectLater(peerId, 1.5f));
+                var transportAtReject = Transport;
+                CoopRunner.After(1.5f, () =>
+                {
+                    if (Transport != null && Transport == transportAtReject && (Remote == null || Remote.PeerId != peerId))
+                        Transport.DisconnectPeer(peerId);
+                });
                 if (Remote == null)
                     StatusDetail = L.T($"拒绝了 {hello.PlayerName} 的加入：{RejectText(reason.Value)}", $"Rejected {hello.PlayerName}: {RejectText(reason.Value)}");
                 return;
@@ -398,12 +402,6 @@ namespace ProbablyStolenTogether.Net
             CoopLog.Info($"P2 {Remote.Name} 握手完成（peer {peerId}，SteamID {hello.SteamId}）");
             SendTo(peerId, new WelcomeMsg { HostName = LocalIdentity.Name, HostSteamId = LocalIdentity.SteamId }, Delivery.Reliable);
             Connected?.Invoke();
-        }
-
-        private static System.Collections.IEnumerator DisconnectLater(int peerId, float seconds)
-        {
-            yield return new WaitForSecondsRealtime(seconds);
-            if (Transport != null && (Remote == null || Remote.PeerId != peerId)) Transport.DisconnectPeer(peerId);
         }
 
         private static void HandleWelcome(int peerId, WelcomeMsg welcome)

@@ -9,24 +9,18 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <DebugType>portable</DebugType>
+    <!-- 官方 mod 的安全扫描会把指针、unsafe 代码归为 native 能力，所以禁止 unsafe -->
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <!-- MelonLoader 的 NuGet 包只有 net35/net472/net6 资产，用 net472 资产做编译引用 -->
-    <AssetTargetFallback>$(AssetTargetFallback);net472</AssetTargetFallback>
-    <!-- 编译引用里 0Harmony 2.4.2（游戏）与 HarmonyX 2.10.2（MelonLoader）版本不同，按高版本统一 -->
-    <NoWarn>$(NoWarn);MSB3277;NU1701</NoWarn>
+    <!-- 官方 mod 的文件夹名（Mods\<这个名字>\），与 manifest.xml 的 ID 无关 -->
+    <CoopModFolderName>ProbablyStolenTogether</CoopModFolderName>
   </PropertyGroup>
 
-  <ItemGroup>
-    <!-- 仅编译时引用，运行时用游戏目录里安装的 MelonLoader 0.7.3（自带 HarmonyX） -->
-    <PackageReference Include="LavaGang.MelonLoader" Version="0.7.3" ExcludeAssets="runtime" PrivateAssets="all" />
-    <!-- LiteNetLib 运行时需要放到游戏的 UserLibs 文件夹，部署目标会自动复制 -->
-    <PackageReference Include="LiteNetLib" Version="2.1.5" GeneratePathProperty="true" />
-  </ItemGroup>
-
-  <!-- 游戏程序集：引用本机游戏目录，不复制、不提交 -->
+  <!-- 游戏程序集：引用本机游戏目录，不复制、不提交。Harmony 用游戏自带的 0Harmony（官方 mod 不能自己打包 Harmony） -->
   <ItemGroup>
     <Reference Include="$(GameManagedDir)\Assembly-CSharp.dll" Private="false" />
     <Reference Include="$(GameManagedDir)\Assembly-CSharp-firstpass.dll" Private="false" />
+    <Reference Include="$(GameManagedDir)\0Harmony.dll" Private="false" />
     <Reference Include="$(GameManagedDir)\com.rlabrecque.steamworks.net.dll" Private="false" />
     <Reference Include="$(GameManagedDir)\Unity.TextMeshPro.dll" Private="false" />
     <Reference Include="$(GameManagedDir)\Unity.Localization.dll" Private="false" />
@@ -41,6 +35,10 @@
     <Reference Include="$(GameManagedDir)\UnityEngine.AudioModule.dll" Private="false" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="manifest.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <Target Name="CoopCheckGameDir" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="'$(GameDir)' == ''"
            Text="未设置游戏路径：复制 Directory.Build.props.user.example 为 Directory.Build.props.user，并填写 GameDir。" />
@@ -48,21 +46,26 @@
            Text="在 $(GameManagedDir) 找不到 Assembly-CSharp.dll，请检查 Directory.Build.props.user 里的 GameDir。" />
   </Target>
 
-  <!-- 编译后自动部署：mod dll -> Mods，LiteNetLib -> UserLibs；填了 SecondGameDir 的话也复制一份过去 -->
+  <!--
+    编译后自动部署到 Mods\ProbablyStolenTogether\（manifest.xml + dll + pdb）；填了 SecondGameDir 的话也复制一份过去。
+    同时清理早期 MelonLoader 版本留下的 Mods\ProbablyStolenTogether.dll/.pdb 和 UserLibs\LiteNetLib.dll。
+  -->
   <Target Name="CoopDeploy" AfterTargets="Build" Condition="'$(GameDir)' != ''">
     <ItemGroup>
       <CoopModFiles Include="$(TargetPath)" />
       <CoopModFiles Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
-      <CoopLibFiles Include="$(PkgLiteNetLib)\lib\netstandard2.1\LiteNetLib.dll" />
+      <CoopModFiles Include="$(TargetDir)manifest.xml" />
+      <CoopObsolete Include="$(GameDir)\Mods\ProbablyStolenTogether.dll;$(GameDir)\Mods\ProbablyStolenTogether.pdb;$(GameDir)\UserLibs\LiteNetLib.dll" />
+      <CoopObsolete Condition="'$(SecondGameDir)' != ''" Include="$(SecondGameDir)\Mods\ProbablyStolenTogether.dll;$(SecondGameDir)\Mods\ProbablyStolenTogether.pdb;$(SecondGameDir)\UserLibs\LiteNetLib.dll" />
     </ItemGroup>
 
-    <Copy SourceFiles="@(CoopModFiles)" DestinationFolder="$(GameDir)\Mods" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
-    <Copy SourceFiles="@(CoopLibFiles)" DestinationFolder="$(GameDir)\UserLibs" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
-    <Message Importance="high" Text="[Coop] 已部署到 $(GameDir)" />
+    <Delete Files="@(CoopObsolete)" ContinueOnError="WarnAndContinue" />
 
-    <Copy Condition="'$(SecondGameDir)' != ''" SourceFiles="@(CoopModFiles)" DestinationFolder="$(SecondGameDir)\Mods" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
-    <Copy Condition="'$(SecondGameDir)' != ''" SourceFiles="@(CoopLibFiles)" DestinationFolder="$(SecondGameDir)\UserLibs" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
-    <Message Condition="'$(SecondGameDir)' != ''" Importance="high" Text="[Coop] 已部署到 $(SecondGameDir)" />
+    <Copy SourceFiles="@(CoopModFiles)" DestinationFolder="$(GameDir)\Mods\$(CoopModFolderName)" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
+    <Message Importance="high" Text="[Coop] 已部署到 $(GameDir)\Mods\$(CoopModFolderName)" />
+
+    <Copy Condition="'$(SecondGameDir)' != ''" SourceFiles="@(CoopModFiles)" DestinationFolder="$(SecondGameDir)\Mods\$(CoopModFolderName)" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
+    <Message Condition="'$(SecondGameDir)' != ''" Importance="high" Text="[Coop] 已部署到 $(SecondGameDir)\Mods\$(CoopModFolderName)" />
   </Target>
 
 </Project>

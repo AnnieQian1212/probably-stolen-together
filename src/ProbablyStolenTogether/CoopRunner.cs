@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+using ProbablyStolenTogether.Debugging;
+using ProbablyStolenTogether.Net;
+using ProbablyStolenTogether.Sync;
+using ProbablyStolenTogether.UI;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace ProbablyStolenTogether
+{
+    /// <summary>
+    /// 常驻对象：每帧驱动网络和同步，画 IMGUI，提供简单的延时任务（不用协程，避免被安全扫描误判）。
+    /// </summary>
+    internal sealed class CoopRunner : MonoBehaviour
+    {
+        private struct Timer
+        {
+            public float At;
+            public Action Action;
+        }
+
+        private static readonly List<Timer> Timers = new List<Timer>();
+        private static readonly List<Timer> DueTimers = new List<Timer>();
+        private static string _lastScene;
+        private static bool _startupLogged;
+
+        /// <summary>在 <paramref name="seconds"/> 秒后（真实时间）在主线程执行。</summary>
+        public static void After(float seconds, Action action)
+        {
+            Timers.Add(new Timer { At = Time.unscaledTime + seconds, Action = action });
+        }
+
+        private void Awake()
+        {
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        private void Start()
+        {
+            // 如果 mod 是在当前场景加载过程中启用的，可能错过了这一次 sceneLoaded
+            var active = SceneManager.GetActiveScene();
+            if (active.name != _lastScene) OnSceneLoaded(active, LoadSceneMode.Single);
+        }
+
+        private void OnDestroy()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (mode != LoadSceneMode.Single) return;
+            _lastScene = scene.name;
+            CoopLog.Info($"场景已加载: {scene.name} ({scene.buildIndex})");
+            MainMenuButton.OnSceneLoaded(scene.name);
+            if (!_startupLogged && scene.name == "EmporiumMenu")
+            {
+                _startupLogged = true;
+                After(2f, LogStartupInfo);
+            }
+        }
+
+        private void Update()
+        {
+            RunTimers();
+            CoopSession.Update();
+            Presence.Update();
+            CursorSync.Update();
+            MainMenuButton.Update();
+            CoopPanel.Update();
+            StateDump.Update();
+            if (Input.GetKeyDown(Config.PanelKey.Value)) CoopPanel.Toggle();
+        }
+
+        private void OnGUI()
+        {
+            Overlay.OnGUI();
+            MainMenuButton.OnGUI();
+            CoopPanel.OnGUI();
+        }
+
+        private void OnApplicationQuit()
+        {
+            CoopSession.Leave("quit");
+        }
+
+        private static void RunTimers()
+        {
+            if (Timers.Count == 0) return;
+            float now = Time.unscaledTime;
+            DueTimers.Clear();
+            for (int i = Timers.Count - 1; i >= 0; i--)
+            {
+                if (Timers[i].At <= now)
+                {
+                    DueTimers.Add(Timers[i]);
+                    Timers.RemoveAt(i);
+                }
+            }
+            for (int i = DueTimers.Count - 1; i >= 0; i--)
+            {
+                try { DueTimers[i].Action(); }
+                catch (Exception e) { CoopLog.Error("延时任务出错: " + e); }
+            }
+        }
+
+        /// <summary>启动诊断：版本和正在运行的官方 mod 列表。</summary>
+        private static void LogStartupInfo()
+        {
+            CoopLog.Info("===== 启动信息 =====");
+            CoopLog.Info($"Application.version = {Application.version}，PlayerStore.VERSION = {PlayerStore.VERSION}");
+            CoopLog.Info($"玩家: {LocalIdentity.Name}（SteamID {LocalIdentity.SteamId}）");
+            var mods = ModInventory.CollectLocal();
+            CoopLog.Info($"参与联机比较的官方 mod: {mods.Count} 个");
+            foreach (var m in mods)
+                CoopLog.Info($"  {m.Id} v{m.Version}" + (m.FromWorkshop ? $"（创意工坊 {m.WorkshopId}）" : "（本地）"));
+            CoopLog.Info($"ModSteamGuard 已守护的方法数 = {ModSteamGuard.GuardedCount}");
+            CoopLog.Info("===== 启动信息结束 =====");
+        }
+    }
+}

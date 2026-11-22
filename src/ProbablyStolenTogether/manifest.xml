@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Manifest>
+  <ID>probably_stolen_together</ID>
+  <Name>Probably Stolen Together（双人联机）</Name>
+  <Author>AnnieQian1212</Author>
+  <ModVersion>0.1.0</ModVersion>
+  <Description>两人联机一起经营当铺：Steam 好友大厅或 IP 直连。Two-player online co-op via Steam friends lobby or direct IP.</Description>
+  <GameVersions>
+    <Version>0.46D</Version>
+  </GameVersions>
+  <Prerequisites />
+  <Assemblies>
+    <Assembly>ProbablyStolenTogether.dll</Assembly>
+  </Assemblies>
+  <Capabilities>
+    <Capability>network</Capability>
+    <Capability>steam</Capability>
+  </Capabilities>
+</Manifest>

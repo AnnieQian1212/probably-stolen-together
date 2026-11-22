@@ -168,7 +168,7 @@ namespace ProbablyStolenTogether.UI
             GUILayout.Label(L.T("存档：", "Save: ") + _pickedSlotName, _wrap);
             GUILayout.Space(8);
 
-            GUILayout.Label(L.T("IP 直连（同一局域网，或主机做了端口转发）", "Direct IP (same LAN, or host has port forwarding)"), _wrap);
+            GUILayout.Label(L.T("IP 直连 TCP（同一局域网，或主机做了 TCP 端口转发）", "Direct IP over TCP (same LAN, or host forwards the TCP port)"), _wrap);
             GUILayout.BeginHorizontal();
             GUILayout.Label(L.T("端口", "Port"), GUILayout.Width(60));
             _portText = GUILayout.TextField(_portText ?? "", 6, GUILayout.Width(100));
@@ -177,8 +177,7 @@ namespace ProbablyStolenTogether.UI
             {
                 if (int.TryParse(_portText, out int port) && port > 0 && port < 65536)
                 {
-                    Config.Port.Value = port;
-                    Config.Save();
+                    Config.Port.Set(port);
                     if (CoopSession.HostIp(port))
                     {
                         if (LoadSlot(_pickedSlot)) Close();
@@ -214,9 +213,8 @@ namespace ProbablyStolenTogether.UI
                 string addr = (_addressText ?? "").Trim();
                 if (addr.Length > 0 && int.TryParse(_portText, out int port) && port > 0 && port < 65536)
                 {
-                    Config.LastJoinAddress.Value = addr;
-                    Config.Port.Value = port;
-                    Config.Save();
+                    Config.LastJoinAddress.Set(addr);
+                    Config.Port.Set(port);
                     CoopSession.JoinIp(addr, port);
                     _page = Page.Status;
                 }
@@ -302,7 +300,7 @@ namespace ProbablyStolenTogether.UI
                 default: what = L.T($"版本不同：{m.Name}（主机 v{d.Host.Version}，你 v{d.Joiner.Version}）", $"Version differs: {m.Name} (host v{d.Host.Version}, you v{d.Joiner.Version})"); break;
             }
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"[{ModInventory.KindLabel(m.Kind)}] {what}", _wrap);
+            GUILayout.Label($"{what}{(m.FromWorkshop ? L.T("（创意工坊）", " (Workshop)") : L.T("（本地）", " (local)"))}", _wrap);
             var workshop = d.Host != null && d.Host.FromWorkshop ? d.Host : (d.Joiner != null && d.Joiner.FromWorkshop ? d.Joiner : null);
             if (workshop != null && workshop.WorkshopId != 0)
             {
@@ -334,25 +332,14 @@ namespace ProbablyStolenTogether.UI
             }
         }
 
-        /// <summary>按游戏自己的读档流程载入存档（和读档界面的 LoadSlot 一样）。</summary>
+        /// <summary>
+        /// 按游戏自己的读档流程载入存档（和读档界面的 LoadSlot 一样：设置 NewGameData 后进入游戏场景）。
+        /// 不做文件存在/完整性检查，因为 SaveFiles 整个类标了 [ModRestricted("files")]，而本 mod 不声明 files 能力。
+        /// </summary>
         private static bool LoadSlot(int slotId)
         {
             try
             {
-                string rel = SaveFiles.Slot(slotId);
-                string abs = SaveFiles.AbsolutePath(rel);
-                if (!File.Exists(abs))
-                {
-                    CoopSession.Leave("save missing");
-                    SetStatusError(L.T("存档文件不存在。", "Save file not found."));
-                    return false;
-                }
-                if (!SaveFiles.IsSaveFileIntact(abs, out string reason))
-                {
-                    CoopSession.Leave("save damaged");
-                    SetStatusError(L.T("存档已损坏，请先在单人模式的读档界面里处理：", "Save is damaged; open it from the normal Load menu first: ") + reason);
-                    return false;
-                }
                 NewGameData.Instance.saveSlot = slotId;
                 NewGameData.Instance.saveFile = null;
                 CoopLog.Info($"主机读档：槽位 {slotId}");
@@ -390,7 +377,8 @@ namespace ProbablyStolenTogether.UI
             {
                 CoopLog.Warn("打开 Steam 叠加层失败: " + e.Message);
             }
-            Application.OpenURL(url);
+            // 官方 mod 不能自己开浏览器（带计算参数的 OpenURL 会被扫描器标记），叠加层不可用时只显示链接
+            _statusError = L.T("Steam 叠加层不可用，请手动打开：", "Steam overlay unavailable; open manually: ") + url;
         }
 
         private static List<string> LocalIPv4()

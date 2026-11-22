@@ -1,38 +1,35 @@
 using System;
-using System.IO;
 using System.Text;
-using MelonLoader.Utils;
 using ProbablyStolenTogether.Net;
 using ProbablyStolenTogether.Sync;
 using UnityEngine;
 
 namespace ProbablyStolenTogether.Debugging
 {
-    /// <summary>按 F8（可改）导出当前联机状态到 UserData/ProbablyStolenTogether/dumps/。后续阶段会加入更多游戏状态。</summary>
+    /// <summary>
+    /// 按 F8（可改）导出当前联机状态。用游戏给 mod 的数据文件夹：
+    /// LocalLow\Questing Goose Studio\Probably Stolen\ModData\probably_stolen_together\dumps\（不需要 files 能力）。
+    /// 后续阶段会加入更多游戏状态。
+    /// </summary>
     internal static class StateDump
     {
-        public static string DumpDir => Path.Combine(MelonEnvironment.UserDataDirectory, "ProbablyStolenTogether", "dumps");
-
         public static void Update()
         {
             if (Input.GetKeyDown(Config.DumpKey.Value)) Write("manual");
         }
 
-        public static string Write(string reason)
+        public static void Write(string reason)
         {
             try
             {
-                System.IO.Directory.CreateDirectory(DumpDir);
                 string role = CoopSession.IsHost ? "host" : CoopSession.IsClient ? "client" : "solo";
-                string path = Path.Combine(DumpDir, $"state_{DateTime.Now:yyyyMMdd_HHmmss}_{role}_{reason}.txt");
-                File.WriteAllText(path, Build(reason), new UTF8Encoding(false));
-                CoopLog.Info("状态已导出: " + path);
-                return path;
+                string rel = $"dumps/state_{DateTime.Now:yyyyMMdd_HHmmss}_{role}_{reason}.txt";
+                ModHelper.WriteModDataFileText(ModInfo.Id, rel, Build(reason));
+                CoopLog.Info($"状态已导出: {ModHelper.GetModDataFolder(ModInfo.Id)}/{rel}");
             }
             catch (Exception e)
             {
                 CoopLog.Error("导出状态失败: " + e.Message);
-                return null;
             }
         }
 
@@ -57,7 +54,7 @@ namespace ProbablyStolenTogether.Debugging
             }
             sb.AppendLine("mods:");
             foreach (var m in ModInventory.CollectLocal())
-                sb.AppendLine($"  [{m.Kind}] {m.Id} v{m.Version}{(m.FromWorkshop ? $" workshop={m.WorkshopId}" : "")}");
+                sb.AppendLine($"  {m.Id} v{m.Version}{(m.FromWorkshop ? $" workshop={m.WorkshopId}" : " local")}");
             return sb.ToString();
         }
     }

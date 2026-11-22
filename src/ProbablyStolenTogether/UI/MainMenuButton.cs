@@ -1,8 +1,6 @@
 using System;
-using System.Collections;
 using System.Linq;
 using System.Text;
-using MelonLoader;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -19,26 +17,30 @@ namespace ProbablyStolenTogether.UI
         private static bool _useFallback;
         private static bool _inMenu;
 
-        public static void OnSceneInitialized(string sceneName)
+        private static bool _pending;
+        private static float _deadline;
+        private static int _readyFrames;
+
+        public static void OnSceneLoaded(string sceneName)
         {
             _inMenu = sceneName == "EmporiumMenu";
             _button = null;
             _useFallback = false;
-            if (_inMenu) MelonCoroutines.Start(InjectWhenReady());
+            _pending = _inMenu;
+            _deadline = Time.realtimeSinceStartup + 15f;
+            _readyFrames = 0;
         }
 
-        private static IEnumerator InjectWhenReady()
+        /// <summary>每帧检查：主菜单的 Start 协程要等本地化初始化完才会把"模组"按钮激活，激活后再多等一帧再复制。</summary>
+        public static void Update()
         {
-            // 主菜单的 Start 协程要等本地化初始化完才会把"模组"按钮激活
-            float deadline = Time.realtimeSinceStartup + 15f;
-            while (Time.realtimeSinceStartup < deadline)
-            {
-                var menu = MainMenuUIController.Instance;
-                if (menu != null && menu.moddingButton != null && menu.moddingButton.activeInHierarchy) break;
-                yield return null;
-            }
-            yield return null;
+            if (!_pending) return;
+            var menu = MainMenuUIController.Instance;
+            bool ready = menu != null && menu.moddingButton != null && menu.moddingButton.activeInHierarchy;
+            if (ready) _readyFrames++;
+            if (_readyFrames < 2 && Time.realtimeSinceStartup < _deadline) return;
 
+            _pending = false;
             try { Inject(); }
             catch (Exception e)
             {
@@ -64,14 +66,9 @@ namespace ProbablyStolenTogether.UI
             _button.name = "CoopButton";
             _button.transform.SetSiblingIndex(template.transform.GetSiblingIndex() + 1);
 
-            // 去掉本地化组件，否则它会把文字改回"模组"
-            foreach (var c in _button.GetComponentsInChildren<Component>(true))
-            {
-                if (c == null) continue;
-                string n = c.GetType().Name;
-                if (n.StartsWith("Localize") || n.Contains("LocalizeString") || n.Contains("Localized"))
-                    UnityEngine.Object.DestroyImmediate(c);
-            }
+            // 去掉本地化组件，否则它会把文字改回"模组"（按类型判断，不用反射）
+            foreach (var c in _button.GetComponentsInChildren<TMPLocalizer>(true)) UnityEngine.Object.DestroyImmediate(c);
+            foreach (var c in _button.GetComponentsInChildren<UnityEngine.Localization.Components.LocalizeStringEvent>(true)) UnityEngine.Object.DestroyImmediate(c);
             foreach (var t in _button.GetComponentsInChildren<TMP_Text>(true)) t.text = L.T("联机", "Co-op");
             foreach (var t in _button.GetComponentsInChildren<Text>(true)) t.text = L.T("联机", "Co-op");
 
@@ -120,9 +117,10 @@ namespace ProbablyStolenTogether.UI
         {
             var sb = new StringBuilder();
             var parent = template.transform.parent;
-            sb.Append($"模组按钮: {template.name}，组件 [{string.Join(", ", template.GetComponents<Component>().Select(c => c.GetType().Name))}]");
+            // Component.ToString() 由 Unity 给出"名字 (类型)"，不需要反射
+            sb.Append($"模组按钮: {template.name}，组件 [{string.Join(", ", template.GetComponents<Component>().Select(c => c.ToString()))}]");
             if (template.transform is RectTransform r) sb.Append($" pos={r.anchoredPosition} size={r.rect.size}");
-            sb.Append($"\n  父节点: {parent?.name}，布局组件 [{string.Join(", ", parent ? parent.GetComponents<Component>().Select(c => c.GetType().Name) : Enumerable.Empty<string>())}]");
+            sb.Append($"\n  父节点: {parent?.name}，组件 [{string.Join(", ", parent ? parent.GetComponents<Component>().Select(c => c.ToString()) : Enumerable.Empty<string>())}]");
             if (parent != null)
                 for (int i = 0; i < parent.childCount; i++)
                 {

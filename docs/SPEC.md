@@ -14,13 +14,17 @@
 - 客机的每个操作都打包成请求发给主机。主机按**先到先得**校验，调用游戏自己的方法执行，再把结果广播出去。客机按收到的状态更新画面。
 - 规格没覆盖到的情况：**主机说了算、先到先得**，同时记进 PROGRESS.md 的待确认列表。
 - 修改游戏行为时优先调用游戏自己的方法，不自己重写游戏逻辑。
-- 加载方式：v0.1 用 MelonLoader 0.7.3。mod 文件放在 `Mods\ProbablyStolenTogether.dll`，依赖库 `LiteNetLib.dll` 放在 `UserLibs\`。**不在 `Mods\` 下建子文件夹**，否则会被官方 mod 系统当成它的 mod 去解析。自己的数据和导出文件放在 `UserData\ProbablyStolenTogether\`。
+- **加载方式：游戏的官方 mod 系统**（2026-11-22 改，原为 MelonLoader）。目标是发布到 Steam 创意工坊，玩家订阅后在游戏的"模组"菜单里启用即可，不需要另装任何东西。
+  - mod 是一个文件夹 `Mods\ProbablyStolenTogether\`（开发时）或创意工坊条目（发布后），里面是 `manifest.xml` 和 `ProbablyStolenTogether.dll`，入口实现游戏的 `IMod` 接口。Harmony 用游戏自带的 0Harmony，不另外打包。
+  - mod ID：`probably_stolen_together`。manifest 只声明两项能力：`network`（联网）、`steam`（大厅、昵称、叠加层）。**不声明 `files`**，所以不直接读写存档文件，导出文件写到游戏给 mod 的数据文件夹 `ModData\probably_stolen_together\`。
+  - 遵守游戏的 mod 安全扫描：不开后台线程（`threads` 能力正在被游戏淘汰），不用 `Marshal`/指针（`native` 能力正在被淘汰），不调用被 `ModSteamGuard` 拦截的 Steam 接口（否则游戏会把本 mod 永久停用），不碰 mod 加载器和信任层，不打开外部链接（只用 Steam 叠加层）。
+  - **发布前提**：创意工坊上的联网 mod 必须由游戏开发者验证后玩家才能启用（`ModTrustList.VerifiedOnlyCapabilities = { files, network }`）。开发和测试用本地文件夹，不需要验证。
 
 ## 1. 网络
 
 - 网络层抽象成接口 `ITransport`，有两个实现：
-  - **LiteNetLib**：IP 直连，默认端口 7777，可以改。
-  - **Steam**：仅好友可见的 Steam 大厅 + Steam P2P（SteamNetworkingSockets），启用 Steam 中转网络，异地、不同网络之间不需要端口转发。这是玩家的主要联机方式，优先级高。
+  - **IP 直连（TCP）**：默认端口 7777，可以改。用 .NET 的 Socket，在主线程非阻塞收发（原定 LiteNetLib，因为它要开后台线程而且要单独打包，不符合官方 mod 的限制）。
+  - **Steam**：仅好友可见的 Steam 大厅 + Steam P2P（`SteamNetworking.SendP2PPacket/ReadP2PPacket`，允许中转），异地、不同网络之间不需要端口转发。这是玩家的主要联机方式，优先级高。原定的 `SteamNetworkingSockets` 收消息必须用 `Marshal`，会被游戏的扫描器归为 `native` 能力，所以改用这套直接收发字节数组的接口，它同样走 Steam 中转网络。
 - 消息协议带版本号，所有消息类型集中在一个文件里定义。
 - 网络事件在主线程轮询，不开后台线程，不阻塞主线程（游戏有 `StallWatchdog`，主线程卡超过 5 秒会被记录）。
 - 联机期间强制 `Application.runInBackground = true`，并关闭游戏的"失焦降到 10fps"，避免主机切到后台时同步变慢。这一条只影响性能，不影响玩法。
@@ -31,7 +35,7 @@
 - 主菜单加一个"联机"按钮。按钮是复制主菜单现有按钮做的，面板用游戏自带的 `CustomUIManager` 窗口。面板里有：
   - **创建房间**：先选存档，再选用 IP 还是 Steam。
   - **IP 加入**：输入地址和端口。
-  - **邀请 Steam 好友**：没有启用官方 mod 时（`ModSteamGuard.GuardedCount == 0`）弹出 Steam 的邀请框。启用了官方 mod 时邀请接口会被游戏拦截，改为打开 Steam 好友列表（`ActivateGameOverlay("friends")`），提示好友"在好友列表里右键你 → 加入游戏"，同时显示房间码（大厅 ID），好友可以在联机面板里输入房间码加入。启用官方 mod 时绝不调用被拦截的接口。（Q1 已确认）
+  - **邀请 Steam 好友**：本 mod 自己就是官方 mod，加载后 `ModSteamGuard` 一定处于开启状态，邀请接口总是被拦截。所以"邀请好友"按钮打开 Steam 好友列表（`ActivateGameOverlay("friends")`），提示好友"在好友列表里右键你 → 加入游戏"，同时显示房间码（大厅 ID），好友可以在联机面板里输入房间码加入。绝不调用被拦截的接口。（Q1 已确认的降级方案，现在成为唯一方案）
   - **从 Steam 好友列表"加入游戏"**：主机创建大厅后设置 rich presence（`connect` 字段）。好友在 Steam 好友列表里点"加入游戏"时：游戏已开着就收到 `GameRichPresenceJoinRequested_t` 或 `GameLobbyJoinRequested_t`；游戏没开则 Steam 会带着命令行参数启动游戏，mod 启动时解析这个参数。
 - 玩家名用 Steam 昵称（`SteamFriends.GetPersonaName`）。
 - mod 自己的界面文字支持中文和英文，跟随游戏当前语言（`ModHelper.GetCurrentLocale`）。
@@ -40,9 +44,9 @@
 
 - **游戏版本不同**：比较 `Application.version`（如 "0.46D"）和 `PlayerStore.VERSION_NUMBER`（如 "VERSION 100-Rev13"），不同就拒绝连接，提示两边各是什么版本。
 - **mod 版本和协议版本不同**：拒绝连接，提示两边的版本。
-- **mod 列表不同**：MelonLoader mod（名字 + 版本）和官方 mod（ID + 版本 + 来源 + 工坊 ID，只比较正在运行的）都要比较。
+- **mod 列表不同**：比较正在运行的官方 mod（ID + 版本，附带来源和工坊 ID）。本 mod 不再使用 MelonLoader，所以不比较 MelonLoader mod。
   - 显示差异：缺少的、多出的、版本不一样的。
-  - 创意工坊上的 mod 给一个按钮打开它的工坊页面，用 `SteamFriends.ActivateGameOverlayToWebPage`，这个接口不在拦截名单里。其他 mod 只显示名字和版本。
+  - 创意工坊上的 mod 给一个按钮，用 Steam 叠加层打开它的工坊页面（`SteamFriends.ActivateGameOverlayToWebPage`，不在拦截名单里）；叠加层不可用时显示链接文字。其他 mod 只显示名字和版本。
   - 绝不自动传输或安装对方的 mod 文件。提示玩家装好后重启游戏再连接。差异没解决之前不允许连接。
   - 本 mod 自己不参与比较，版本另外校验。
 
@@ -163,9 +167,9 @@
 ## 16. 调试
 
 - 主机和客机每 5 秒各算一次关键状态的校验值：金钱、食品券、天数和阶段、所有物品的位置（uniqueId + 所在库存 + 格子 + 朝向）、当前顾客状态。
-- 校验值不一致时，把两边的完整状态写进日志文件（`UserData\ProbablyStolenTogether\dumps\`）。
-- 按 F8 手动导出当前状态。按键可以在 MelonPreferences 里改：游戏目录有 `dev.txt` 时，F8 会被游戏的开发者控制台占用。
-- 所有日志带 `[Coop]` 前缀。
+- 校验值不一致时，把两边的完整状态写进文件（`ModData\probably_stolen_together\dumps\`，在存档目录 `LocalLow\Questing Goose Studio\Probably Stolen\` 下）。
+- 按 F8 手动导出当前状态。按键可以在游戏"模组"菜单里本 mod 的设置中改：游戏目录有 `dev.txt` 时，F8 会被游戏的开发者控制台占用。
+- 所有日志带 `[Coop]` 前缀，写在游戏自己的 `Player.log`（同一个目录）。
 
 ## 17. 待确认
 
@@ -214,4 +218,12 @@
 | 25 | （未提）外出次数、地面物品丢失 | 补充：共享次数；返回前两边都显示原版警告 | `visitLeftTonight`、`TransferAfterhourToInv` |
 | 26 | （未提）后台运行 | 补充：联机时强制 `runInBackground`，关闭失焦降帧 | `EmporiumOption.cs:741-745` |
 | 27 | F8 导出状态 | 按键可改，因为有 `dev.txt` 时 F8 会被开发者控制台占用 | `DevTools.cs:16-50` |
-| 28 | mod 放在 MelonLoader 的 Mods 文件夹 | 明确只放 `Mods\*.dll`，不建子文件夹，数据放在 UserData | `ModLoader.LocalModFolders` 只扫子文件夹 |
+| 28 | mod 放在 MelonLoader 的 Mods 文件夹 | 已被第 29 条取代 | — |
+| 29 | v0.1 用 MelonLoader + HarmonyX | **改用游戏官方 mod 系统**，目标发布到创意工坊（用户 2026-11-22 决定：玩家不熟悉手动装 mod）；Harmony 用游戏自带的 | `ModLoader.LoadModDll`（加载 `IMod`、自动 `PatchAll`）、`ModWorkshop` |
+| 30 | IP 直连用 LiteNetLib | 改用 .NET Socket 的 TCP，主线程非阻塞 | LiteNetLib 开后台线程（`ModCapability.Threads` 在 `Retiring` 列表里），且要作为额外 DLL 打包 |
+| 31 | Steam 用 SteamNetworkingSockets | 改用 `SteamNetworking.SendP2PPacket/ReadP2PPacket`（允许中转） | 新接口收消息要 `Marshal`，扫描器归为 `native`（`Retiring`）；老接口直接收发 `byte[]` |
+| 32 | 比较 MelonLoader mod 和官方 mod | 只比较官方 mod | 不再使用 MelonLoader |
+| 33 | 启用官方 mod 时邀请降级（Q1） | 本 mod 就是官方 mod，`ModSteamGuard` 总是开着，降级方案成为唯一方案 | `ModLoader.LoadModDll` 调用 `ModSteamGuard.Install()` |
+| 34 | 日志在 MelonLoader/Latest.log，导出在 UserData，按键在 MelonPreferences | 日志在 `Player.log`，导出在 `ModData\probably_stolen_together\`，设置用游戏的 `ModConfig` | `ModHelper.WriteModDataFileText`、`ModConfig.For` |
+| 35 | （未提）发布 | 补充：创意工坊发布需要游戏开发者验证；新增阶段 9 | `ModTrustList.VerifiedOnlyCapabilities`、`ModLoader.CheckEnableCore` |
+| 36 | （未提）存档读取 | 不声明 `files`，所以不能用 `SaveFiles`（整个类标了 `[ModRestricted("files")]`）；读档走 `NewGameData` + `MainMenuUIController.StartNewGameClick`，完整快照（阶段 8）要在内存里序列化 | `SaveFiles` 的 `ModRestricted` 属性 |
