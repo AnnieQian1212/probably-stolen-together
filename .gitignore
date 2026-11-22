@@ -1,0 +1,49 @@
+# ===== 游戏文件（版权归开发商，禁止提交）=====
+*_Data/
+Managed/
+*.dll
+*.pdb
+*.mdb
+*.exe
+*.assets
+*.assets.resS
+*.resource
+*.resS
+globalgamemanagers*
+level[0-9]*
+UnityPlayer.*
+MonoBleedingEdge/
+
+# 反编译输出
+decompiled/
+
+# mod 加载器（BepInEx 等）本地安装文件
+BepInEx/
+doorstop_config.ini
+winhttp.dll
+
+# ===== 编译产物 =====
+[Bb]in/
+[Oo]bj/
+[Oo]ut/
+[Ll]og/
+*.nupkg
+packages/
+
+# ===== IDE / 编辑器 =====
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userprefs
+*.DotSettings.user
+
+# 本地配置（如游戏安装路径）
+*.local.props
+local.props
+
+# ===== 系统文件 =====
+Thumbs.db
+desktop.ini
+.DS_Store
