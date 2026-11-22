@@ -243,7 +243,7 @@
 **官方 mod 系统**
 - `ModLoader` 是首个场景里预置的对象（`DontDestroyOnLoad`）。Awake 时扫描 `<游戏目录>/Mods/` 下的**子文件夹**（每个子文件夹要有 manifest.xml 和列出的 DLL），然后扫描已订阅的创意工坊条目
 - **能加载代码 mod**：`Assembly.LoadFrom` → 找到第一个 `IMod` 实现 → `new Harmony("mod."+ID).PatchAll(asm)` → `Init` → `OnEnable`
-- **Mods 根目录下直接放的 .dll 会被完全忽略**，所以 MelonLoader 的 mod 放在 `Mods\*.dll` 不会和它冲突。**我们不能在 Mods 下建子文件夹**，自己的数据要放在 `UserData`
+- **Mods 根目录下直接放的 .dll 会被完全忽略**，只有子文件夹才会被当成 mod。本 mod 已改为官方 mod，放在 `Mods\ProbablyStolenTogether\`（见 SPEC 第 0 节）
 - 运行时读取列表：`ModLoader.Mods`（`List<LoadedMod>`）。可用字段：`Manifest.ID/Name/ModVersion`、`IsEnabled`（正在运行）、`Source`（Local/Workshop）、`WorkshopId`、`LoadError`
 - 安全层（`ModScanner`、`ModCapability`、`ModTrust`、`ModTrustList`、`ModReflect`）**只作用于官方 mod 清单里列出的 DLL**，不扫描 MelonLoader 的 mod
 - **`ModSteamGuard`**：只要本局真的加载了官方 mod 的 DLL 就会安装，之后不卸载，每 10 秒自检一次并重装被移除的补丁。它会 patch 下面这些 Steam 方法，而且 **Prefix 一律 `return false`，不区分调用者**（ModSteamGuard.cs:196-213，已复核）：
