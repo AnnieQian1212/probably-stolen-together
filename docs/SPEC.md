@@ -1,4 +1,4 @@
-# Probably Stolen Together — 规格（SPEC）
+﻿# Probably Stolen Together — 规格（SPEC）
 
 本文件是按游戏实际代码修正后的规格，**之后一切以它为准**。游戏系统的细节和代码位置见 [GAME_SYSTEMS.md](GAME_SYSTEMS.md)。
 对照的游戏版本：0.46D / VERSION 100-Rev13。文件末尾附修改记录。
@@ -31,7 +31,7 @@
 - 主菜单加一个"联机"按钮。按钮是复制主菜单现有按钮做的，面板用游戏自带的 `CustomUIManager` 窗口。面板里有：
   - **创建房间**：先选存档，再选用 IP 还是 Steam。
   - **IP 加入**：输入地址和端口。
-  - **邀请 Steam 好友**：【待确认 Q1】见第 17 节。
+  - **邀请 Steam 好友**：没有启用官方 mod 时（`ModSteamGuard.GuardedCount == 0`）弹出 Steam 的邀请框。启用了官方 mod 时邀请接口会被游戏拦截，改为打开 Steam 好友列表（`ActivateGameOverlay("friends")`），提示好友"在好友列表里右键你 → 加入游戏"，同时显示房间码（大厅 ID），好友可以在联机面板里输入房间码加入。启用官方 mod 时绝不调用被拦截的接口。（Q1 已确认）
   - **从 Steam 好友列表"加入游戏"**：主机创建大厅后设置 rich presence（`connect` 字段）。好友在 Steam 好友列表里点"加入游戏"时：游戏已开着就收到 `GameRichPresenceJoinRequested_t` 或 `GameLobbyJoinRequested_t`；游戏没开则 Steam 会带着命令行参数启动游戏，mod 启动时解析这个参数。
 - 玩家名用 Steam 昵称（`SteamFriends.GetPersonaName`）。
 - mod 自己的界面文字支持中文和英文，跟随游戏当前语言（`ModHelper.GetCurrentLocale`）。
@@ -169,13 +169,13 @@
 
 ## 17. 待确认
 
-**Q1. 邀请 Steam 好友。**
+**Q1. 邀请 Steam 好友。** ✅ 已确认（2026-11-22）：采用下面的降级方案。
 - 问题：只要启用了任何一个官方 mod（你现在启用了 3 个创意工坊 mod），游戏的 `ModSteamGuard` 就会拦截 Steam 的邀请接口（`InviteUserToLobby`、`ActivateGameOverlayInviteDialog`），而且不区分调用者，我们的 mod 调用也会失败。更严重的是，如果被拦的调用碰巧发生在官方 mod 的调用链里，那个官方 mod 会被游戏永久停用。
 - 建议方案：
   - 没有启用官方 mod 时（`ModSteamGuard.GuardedCount == 0`），"邀请好友"照常打开 Steam 的邀请对话框。
   - 启用了官方 mod 时，"邀请好友"按钮改为打开 Steam 叠加层的好友列表（`ActivateGameOverlay("friends")`，不被拦截），并提示"让好友在好友列表里右键你 → 加入游戏"。另外显示一个**房间码**（大厅 ID），好友可以在联机面板里输入房间码加入。
   - "从好友列表加入游戏"两种情况下都能用，不受影响。
-- 需要你确认：可以接受这个降级方案吗？
+
 
 **Q2. 鉴定结果对另一方不能完全保密。** ✅ 已确认（2026-11-22）
 - 另一方能从价格变化、质问顾客的对话、tooltip 估值推断出鉴定结果，这可以接受。
@@ -207,7 +207,7 @@
 | 18 | 中途加入发送完整快照 | 快照 = 存档内容 + 不在存档里的实时状态（当前顾客、对话、交易平板、外出地点） | `currentClientInstance` 等字段标为 `[ES3NonSerializable]` |
 | 19 | mod 列表比较（MelonLoader mod 和官方 mod） | 官方 mod 从 `ModLoader.Mods` 读，只比较正在运行的；工坊页面用叠加层打开，不在拦截名单里 | `ModLoader.Mods`、`LoadedMod`、`ModSteamRules` |
 | 20 | 游戏版本不同拒绝连接 | 比较 `Application.version` 和 `PlayerStore.VERSION_NUMBER` 两个值 | `ModUIManager`/`ModTrust` 用 `Application.version`；`PlayerStore.VERSION_NUMBER` |
-| 21 | 邀请 Steam 好友 | 【待确认 Q1】启用官方 mod 时邀请接口被拦截，提出降级方案 | `ModSteamGuard.Prefix` 一律 `return false`；`ModSteamRules` 的拦截名单 |
+| 21 | 邀请 Steam 好友 | 没启用官方 mod 时用 Steam 邀请框；启用时邀请接口被拦截，改为打开好友列表 + 房间码（Q1 已确认） | `ModSteamGuard.Prefix` 一律 `return false`；`ModSteamRules` 的拦截名单 |
 | 22 | （未提）每秒和每晚的物品模拟 | 补充：只在主机运行，结果同步 | `EmporiumEntry.Update` → `onOneSecondItemFunc`；`PlayerStore.EndNight` → `onCycleEnd*` |
 | 23 | （未提）叫下一位、赶走顾客、举报、开枪、当面质问 | 补充：任何一方都可以操作，先到先得，主机执行 | `StoreBell.RingBell`、`StoreSecButton.OnClick`、`Shotgun`、`InspectionUIManager.OnConfront` |
 | 24 | （未提）开店、关店 | 补充：任何一方都可以点，先到先得 | `StoreShutterButton.OnClick/EndAndClose` |
