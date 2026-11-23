@@ -73,8 +73,8 @@ status_not_connected,Not connected
 status_local_ips,This PC's addresses (give one to P2):
 # {0} your number  {1} Host or Client
 status_me,You: P{0} ({1})
-# {0} partner number  {1} partner name  {2} partner's screen  {3} ping ms
-status_partner,"Partner: P{0} {1}, in {2}, {3} ms"
+# {0} partner number  {1} partner name  {2} ping ms
+status_partner,"Partner: P{0} {1}, {2} ms"
 status_client_note,"Connected. Your actions run on the host, and your own saves are never written while connected."
 btn_close_room,Close room
 btn_disconnect,Disconnect
@@ -163,25 +163,29 @@ place_shooting,shooting mode
 place_magnifying,magnifier view
 place_end_of_day,the end-of-day tablet
 
-# ── Top-left status bar (hidden while connected, shown only in these cases) ──
+# ── Top-left status bar ──
 hud_hosting,Waiting for P2 to join…
 hud_connecting,Connecting…
-# shown when ping stays over 200 ms for 6 seconds. {0} ping ms
-hud_lag,Laggy connection: {0} ms
+# shown while connected. {0} P1 number and name  {1} P2 number and name  {2} ping (hud_ping)
+hud_connected,{0}   {1}   {2}
+# {0} ping ms
+hud_ping,{0}ms
+# before the first ping comes back
+hud_ping_unknown,-ms
+# still shown when the bar is hidden by its key, if ping stays over 200 ms for 6 seconds. {0} ping ms
+hud_lag,Laggy connection: {0}ms
 # connection failed, rejected, etc. {0} status text
 hud_other,{0}
 hud_role_host,Host
 hud_role_client,Client
-
-# ── Top-right: partner is elsewhere ──
-# {0} partner number and name  {1} partner's screen
-corner_partner_in,{0} is in {1}
 
 # ── Mod settings labels ──
 cfg_port,Direct IP port (TCP)
 cfg_last_address,Last join address
 cfg_cursor_rate,Cursor updates per second
 cfg_panel_key,Open co-op panel
+cfg_hud_key,Hide/show top-left co-op info
+cfg_show_hud,Show top-left co-op info
 cfg_dump_key,Dump co-op state (dev build)
 
 # ── Dev build only (never shown in the release build) ──
@@ -251,14 +255,9 @@ nego_pick_item,Picked {0}
 nego_bargain,Bargain {0} {1}%
 
 # ── Items and windows ──
-# {0} item
-hud_holding,holding {0}
 # {0} who
 toast_item_held_by,{0} is holding it
 toast_item_held,Someone is holding it
-# {0} who  {1} what is open
-corner_partner_viewing,{0} is looking at: {1}
-list_separator,", "
 panel_phone,Phone
 panel_pc,Computer
 panel_notebook,Notebook

@@ -158,6 +158,7 @@ namespace ProbablyStolenTogether
             AutoTest.Update();
 #endif
             if (Input.GetKeyDown(Config.PanelKey.Value)) CoopPanel.Toggle();
+            if (Input.GetKeyDown(Config.HudKey.Value)) Overlay.ToggleHud();
         }
 
         private void OnGUI()

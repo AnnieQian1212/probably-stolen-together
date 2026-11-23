@@ -59,6 +59,9 @@ namespace ProbablyStolenTogether.Debugging
         public static void Update()
         {
             if (!Active) return;
+            // 测试时静音（用户要求）。游戏应用设置时会把 AudioListener.volume 改回主音量，所以每帧检查；
+            // 只改运行中的值，不写进游戏设置
+            if (AudioListener.volume != 0f) AudioListener.volume = 0f;
             // 无窗口时游戏不限帧，会占满一个核；测试时限制在 30 帧
             if (Time.unscaledTime >= _nextFpsCap)
             {
@@ -99,10 +102,7 @@ namespace ProbablyStolenTogether.Debugging
             if (!CoopWorld.HostActive) { yield return Finish(); yield break; }
             yield return Converge("加入后两边状态一致", 30f);
 
-            // 左上角状态条连上后平时不显示（同一台机器上延迟很低）
-            yield return ClientDo("hud");
-            string hudHost = UI.Overlay.ShownStatus, hudClient = LastReply?.S2 ?? "(客机没回复)";
-            Record("连上后左上角不显示联机状态", hudHost == "(无)" && hudClient == "(无)", $"主机 {hudHost} / 客机 {hudClient}");
+            yield return HudTest();
             // 两边各打开 F7 面板几秒（开窗口测试时可以直接看到"你：P1（主机）"那一行）
             UI.CoopPanel.Open();
             yield return ClientDo("panel", "open");
@@ -422,6 +422,50 @@ namespace ProbablyStolenTogether.Debugging
                 yield return Wait(() => PlayerStore.Instance.currentClientInstance != null, 25f);
             }
             yield return Delay(3f);
+        }
+
+        /// <summary>左上角：显示联机的两个人和延迟；按键隐藏，再按恢复。</summary>
+        private static IEnumerator HudTest()
+        {
+            if (!Config.ShowHud.Value) UI.Overlay.ToggleHud();
+            yield return Delay(3f); // 等第一次测出延迟
+            yield return ClientDo("hud");
+            string host = StripTags(UI.Overlay.ShownStatus), client = StripTags(LastReply?.S2 ?? "(客机没回复)");
+            Record("左上角显示两个人和延迟", HudShowsBoth(host) && HudShowsBoth(client), $"主机 [{host}] / 客机 [{client}]");
+
+            UI.Overlay.ToggleHud();
+            yield return ClientDo("hudtoggle");
+            yield return Delay(0.5f);
+            yield return ClientDo("hud");
+            host = UI.Overlay.ShownStatus; client = LastReply?.S2 ?? "(客机没回复)";
+            Record("按键隐藏后左上角不显示", host == "(无)" && client == "(无)", $"主机 {host} / 客机 {client}");
+
+            UI.Overlay.ToggleHud();
+            yield return ClientDo("hudtoggle");
+            yield return Delay(0.5f);
+            yield return ClientDo("hud");
+            host = StripTags(UI.Overlay.ShownStatus); client = StripTags(LastReply?.S2 ?? "(客机没回复)");
+            Record("再按一次左上角恢复显示", HudShowsBoth(host) && HudShowsBoth(client), $"主机 [{host}] / 客机 [{client}]");
+        }
+
+        /// <summary>状态条文字里 P1 在 P2 前面，后面有延迟毫秒数。</summary>
+        private static bool HudShowsBoth(string s)
+        {
+            int p1 = s.IndexOf("P1 "), p2 = s.IndexOf("P2 ");
+            return p1 >= 0 && p2 > p1 && s.Contains("ms");
+        }
+
+        private static string StripTags(string s)
+        {
+            var sb = new System.Text.StringBuilder(s.Length);
+            bool inTag = false;
+            foreach (char c in s)
+            {
+                if (c == '<') inTag = true;
+                else if (c == '>') inTag = false;
+                else if (!inTag) sb.Append(c);
+            }
+            return sb.ToString();
         }
 
         private static IEnumerator ConfrontTest()
@@ -891,6 +935,7 @@ namespace ProbablyStolenTogether.Debugging
                     case "negostate": extra = NegoState(); break;
                     case "gunstate": extra = GunState(); break;
                     case "hud": extra = UI.Overlay.ShownStatus; break;
+                    case "hudtoggle": UI.Overlay.ToggleHud(); extra = Config.ShowHud.Value ? "on" : "off"; break;
                     case "panel":
                         if (arg == "open") UI.CoopPanel.Open(); else UI.CoopPanel.Close();
                         extra = UI.CoopPanel.IsOpen ? "open" : "closed";

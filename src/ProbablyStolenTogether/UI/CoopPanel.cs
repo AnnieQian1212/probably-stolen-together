@@ -291,7 +291,7 @@ namespace ProbablyStolenTogether.UI
 
             _shownPartner = PartnerText();
             b.AddSpace(6f);
-            // 自己是谁（连上后左上角不再常驻显示，这里补上）；连接状态一变整页会重建，所以不用每帧刷新
+            // 自己是谁；连接状态一变整页会重建，所以不用每帧刷新
             if (CoopSession.IsConnected)
                 b.AddLabel(L.T("status_me", CoopSession.LocalPlayerNumber,
                     CoopSession.IsHost ? L.T("hud_role_host") : L.T("hud_role_client")));
@@ -380,7 +380,7 @@ namespace ProbablyStolenTogether.UI
         {
             if (!CoopSession.IsConnected) return "";
             var r = CoopSession.Remote;
-            return L.T("status_partner", r.PlayerNumber, r.Name, Sync.Presence.DescribeRemote(), CoopSession.PingMs);
+            return L.T("status_partner", r.PlayerNumber, r.Name, CoopSession.PingMs);
         }
 
         // ───────────── 动作 ─────────────

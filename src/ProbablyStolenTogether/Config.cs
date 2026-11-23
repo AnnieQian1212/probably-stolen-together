@@ -15,6 +15,9 @@ namespace ProbablyStolenTogether
         public static ConfigEntry<string> LastJoinAddress;
         public static ConfigEntry<int> CursorSendRate;
         public static ConfigEntry<KeyCode> PanelKey;
+        public static ConfigEntry<KeyCode> HudKey;
+        /// <summary>左上角显示联机的两个人和延迟（HudKey 切换，记住上次的选择）。</summary>
+        public static ConfigEntry<bool> ShowHud;
 #if COOP_DEV
         /// <summary>测试功能，只在开发版里有。</summary>
         public static ConfigEntry<KeyCode> DumpKey;
@@ -27,6 +30,9 @@ namespace ProbablyStolenTogether
             LastJoinAddress = cfg.Define("last_join_address", "127.0.0.1", Section, () => L.T("cfg_last_address"));
             CursorSendRate = cfg.Define("cursor_rate", 20, Section, () => L.T("cfg_cursor_rate"), 5, 60);
             PanelKey = cfg.DefineEnum("panel_key", KeyCode.F7, KeysSection, () => L.T("cfg_panel_key"));
+            // 游戏自己用了 F2、F9
+            HudKey = cfg.DefineEnum("hud_key", KeyCode.F6, KeysSection, () => L.T("cfg_hud_key"));
+            ShowHud = cfg.Define("show_hud", true, KeysSection, () => L.T("cfg_show_hud"));
 #if COOP_DEV
             DumpKey = cfg.DefineEnum("dump_key", KeyCode.F8, KeysSection, () => L.T("cfg_dump_key"));
 #endif

@@ -73,8 +73,8 @@ status_not_connected,未联机
 status_local_ips,本机地址（把其中一个告诉 P2）：
 # {0} 自己的编号  {1} 主机或客机
 status_me,你：P{0}（{1}）
-# {0} 对方编号  {1} 对方名字  {2} 对方所在画面  {3} 延迟毫秒
-status_partner,对方：P{0} {1}，在{2}，延迟 {3} ms
+# {0} 对方编号  {1} 对方名字  {2} 延迟毫秒
+status_partner,对方：P{0} {1}，延迟 {2} ms
 status_client_note,联机中。你的操作会交给主机执行，联机期间不会写入你的存档。
 btn_close_room,关闭房间
 btn_disconnect,断开
@@ -163,25 +163,29 @@ place_shooting,射击模式
 place_magnifying,放大镜看顾客
 place_end_of_day,结算平板
 
-# ── 左上角状态条（连上后平时不显示，只在下面这些情况出现）──
+# ── 左上角状态条 ──
 hud_hosting,等待 P2 加入…
 hud_connecting,正在连接…
-# 延迟连续 6 秒超过 200ms 时显示。{0} 延迟毫秒
-hud_lag,网络卡：延迟 {0}ms
+# 连上后显示。{0} P1 编号和名字  {1} P2 编号和名字  {2} 延迟（hud_ping）
+hud_connected,{0}　{1}　{2}
+# {0} 延迟毫秒
+hud_ping,{0}ms
+# 还没测出延迟时
+hud_ping_unknown,-ms
+# 按键隐藏了状态条后，延迟连续 6 秒超过 200ms 时仍会显示。{0} 延迟毫秒
+hud_lag,网络卡：{0}ms
 # 连接失败、被拒绝等。{0} 状态说明
 hud_other,{0}
 hud_role_host,主机
 hud_role_client,客机
-
-# ── 右上角：对方不在同一画面 ──
-# {0} 对方编号和名字  {1} 对方所在画面
-corner_partner_in,{0} 在{1}
 
 # ── 模组设置里的选项名 ──
 cfg_port,IP 直连端口（TCP）
 cfg_last_address,上次加入的地址
 cfg_cursor_rate,光标每秒同步次数
 cfg_panel_key,打开联机面板
+cfg_hud_key,隐藏/显示左上角联机信息
+cfg_show_hud,显示左上角联机信息
 cfg_dump_key,导出联机状态（开发版）
 
 # ── 开发版专用（正式版不会显示）──
@@ -251,14 +255,9 @@ nego_pick_item,选中 {0}
 nego_bargain,议价 {0} {1}%
 
 # ── 物品和窗口 ──
-# {0} 物品名
-hud_holding,拿着 {0}
 # {0} 谁
 toast_item_held_by,{0} 正拿着它
 toast_item_held,有人正拿着它
-# {0} 谁  {1} 打开的东西
-corner_partner_viewing,{0} 在看：{1}
-list_separator,、
 panel_phone,电话
 panel_pc,电脑
 panel_notebook,笔记本
