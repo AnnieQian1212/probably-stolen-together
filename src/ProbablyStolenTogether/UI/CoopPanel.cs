@@ -17,7 +17,7 @@ namespace ProbablyStolenTogether.UI
     /// </summary>
     internal static class CoopPanel
     {
-        private enum Page { Main, PickSlot, PickTransport, JoinIp, Status }
+        private enum Page { Main, PickSlot, PickTransport, JoinIp, JoinCode, Status }
 
         private const string WindowId = "probably_stolen_together:coop";
         private const float ButtonWidth = 260f;
@@ -29,9 +29,11 @@ namespace ProbablyStolenTogether.UI
         private static string _pickedSlotName = "";
         private static string _portText = "";
         private static string _addressText = "";
+        private static string _codeText = "";
         private static string _statusError;
         private static List<string> _localIps;
         private static SessionState _builtState;
+        private static string _builtRoomCode = "";
         private static string _shownStatus, _shownPartner;
 
         public static bool IsOpen => _window != null && _window.IsAlive;
@@ -66,7 +68,8 @@ namespace ProbablyStolenTogether.UI
                 return;
             }
             if (_page != Page.Status) return;
-            if (CoopSession.State != _builtState)
+            // 状态类型变了，或者 Steam 房间刚建好（房间码出来了），都整页重建
+            if (CoopSession.State != _builtState || CoopSession.RoomCode != _builtRoomCode)
             {
                 Show(Page.Status);
                 return;
@@ -105,6 +108,7 @@ namespace ProbablyStolenTogether.UI
                 case Page.PickSlot: BuildPickSlot(b); break;
                 case Page.PickTransport: BuildPickTransport(b); break;
                 case Page.JoinIp: BuildJoinIp(b); break;
+                case Page.JoinCode: BuildJoinCode(b); break;
                 case Page.Status: BuildStatus(b); break;
             }
             _window = b.Show();
@@ -168,8 +172,8 @@ namespace ProbablyStolenTogether.UI
             }
             b.BeginColumn(8f, TextAnchor.UpperCenter);
             Button(b, L.T("main_host"), () => Show(Page.PickSlot), inMenu);
+            Button(b, L.T("main_join_code"), () => Show(Page.JoinCode), inMenu);
             Button(b, L.T("main_join_ip"), () => Show(Page.JoinIp), inMenu);
-            Button(b, L.T("main_steam"), null, enabled: false);
             b.End();
             BottomRow(b, (L.T("btn_close"), Close));
         }
@@ -209,18 +213,20 @@ namespace ProbablyStolenTogether.UI
             b.AddLabel(L.T("transport_save", _pickedSlotName));
             b.AddSpace(10f);
 
+            // Steam 是主要方式，放在前面
+            b.AddHeader(L.T("steam_header"));
+            b.AddLabel(L.T("steam_desc"));
+            b.BeginRow(0f, TextAnchor.MiddleCenter);
+            Button(b, L.T("btn_host_steam"), HostSteam, enabled: SteamLobby.SteamReady);
+            b.End();
+            if (!SteamLobby.SteamReady) b.AddWarning(L.T("sess_steam_unavailable"));
+
+            b.AddSpace(14f);
             b.AddHeader(L.T("ip_header"));
             b.AddLabel(L.T("ip_desc"));
             LabeledInput(b, L.T("label_port"), _portText, v => _portText = v, 160f);
             b.BeginRow(0f, TextAnchor.MiddleCenter);
             Button(b, L.T("btn_host_ip"), HostIp);
-            b.End();
-
-            b.AddSpace(14f);
-            b.AddHeader(L.T("steam_header"));
-            b.AddLabel(L.T("steam_desc"));
-            b.BeginRow(0f, TextAnchor.MiddleCenter);
-            Button(b, L.T("btn_host_steam"), null, enabled: false);
             b.End();
 
             BottomRow(b, (L.T("btn_back"), () => Show(Page.PickSlot)));
@@ -240,15 +246,42 @@ namespace ProbablyStolenTogether.UI
             BottomRow(b, (L.T("btn_back"), () => Show(Page.Main)));
         }
 
+        private static void BuildJoinCode(CustomUIBuilder b)
+        {
+            Header(b, L.T("code_header"));
+            b.AddLabel(L.T("code_intro"));
+            b.AddSpace(6f);
+            LabeledInput(b, L.T("label_room_code"), _codeText, v => _codeText = v, 260f);
+            b.AddSpace(8f);
+            b.BeginRow(0f, TextAnchor.MiddleCenter);
+            Button(b, L.T("btn_join_code"), JoinCode, enabled: SteamLobby.SteamReady);
+            b.End();
+            if (!SteamLobby.SteamReady) b.AddWarning(L.T("sess_steam_unavailable"));
+            BottomRow(b, (L.T("btn_back"), () => Show(Page.Main)));
+        }
+
         private static void BuildStatus(CustomUIBuilder b)
         {
             _builtState = CoopSession.State;
+            _builtRoomCode = CoopSession.RoomCode;
             Header(b, L.T("status_header"));
             _shownStatus = StatusText();
             b.AddLabel(_shownStatus, "status");
             if (!string.IsNullOrEmpty(_statusError)) b.AddWarning(_statusError);
 
-            if (CoopSession.IsHost)
+            // Steam 房间：房间码 + 邀请（邀请接口会被游戏拦截，所以是打开好友列表让对方"加入游戏"）
+            if (CoopSession.IsHost && CoopSession.IsSteam && !string.IsNullOrEmpty(CoopSession.RoomCode))
+            {
+                b.AddSpace(8f);
+                b.AddHeader(L.T("status_room_code", CoopSession.RoomCode));
+                b.AddLabel(L.T("status_invite_hint"));
+                b.BeginRow(12f, TextAnchor.MiddleCenter);
+                Button(b, L.T("btn_copy_code"), CopyRoomCode);
+                Button(b, L.T("btn_open_friends"), OpenFriendsList);
+                b.End();
+            }
+
+            if (CoopSession.IsHost && !CoopSession.IsSteam)
             {
                 b.AddSpace(8f);
                 if (_localIps == null) _localIps = LocalIPv4();
@@ -366,6 +399,43 @@ namespace ProbablyStolenTogether.UI
                 return;
             }
             Show(Page.Status);
+        }
+
+        private static void HostSteam()
+        {
+            _statusError = null;
+            int slot = _pickedSlot;
+            // 大厅建好后才读档进店；建大厅期间面板显示"正在创建"
+            CoopSession.HostSteam(() =>
+            {
+                if (LoadSlot(slot)) Close();
+            });
+            Show(Page.Status);
+        }
+
+        private static void JoinCode()
+        {
+            _statusError = null;
+            if (!SteamLobby.TryDecodeRoomCode(_codeText, out var lobby))
+            {
+                _statusError = L.T("err_bad_code");
+                Show(Page.Status);
+                return;
+            }
+            CoopSession.JoinSteam(lobby);
+            Show(Page.Status);
+        }
+
+        private static void CopyRoomCode()
+        {
+            GUIUtility.systemCopyBuffer = CoopSession.RoomCode;
+            Overlay.Toast(L.T("toast_code_copied"), 2.5f);
+        }
+
+        private static void OpenFriendsList()
+        {
+            try { SteamFriends.ActivateGameOverlay("friends"); }
+            catch (Exception e) { CoopLog.Warn("打开 Steam 好友列表失败: " + e.Message); }
         }
 
         private static void JoinIp()

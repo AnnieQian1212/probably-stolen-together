@@ -61,11 +61,48 @@ namespace ProbablyStolenTogether
             {
                 _startupLogged = true;
                 After(2f, LogStartupInfo);
+                After(2.5f, JoinFromLaunchArgs);
             }
+        }
+
+        private static bool _steamHooked;
+
+        /// <summary>Steam 就绪后注册一次"加入游戏"回调。</summary>
+        private static void HookSteam()
+        {
+            if (_steamHooked || !SteamLobby.SteamReady) return;
+            _steamHooked = true;
+            SteamLobby.Init();
+            SteamLobby.JoinRequested += OnJoinRequested;
+        }
+
+        /// <summary>好友列表里点了"加入游戏"（游戏已经开着）。Steam 回调里不直接切换会话，留到下一帧。</summary>
+        private static void OnJoinRequested(Steamworks.CSteamID lobby)
+        {
+            After(0f, () =>
+            {
+                if (CoopSession.IsActive)
+                {
+                    Overlay.Toast(L.T("toast_already_in_session"));
+                    return;
+                }
+                CoopSession.JoinSteam(lobby);
+                CoopPanel.Open();
+            });
+        }
+
+        /// <summary>游戏是被 Steam"加入游戏"启动的（命令行带 +connect_lobby），进主菜单后自动加入。</summary>
+        private static void JoinFromLaunchArgs()
+        {
+            if (CoopSession.IsActive || !SteamLobby.TryGetLaunchLobby(out var lobby)) return;
+            CoopLog.Info($"启动参数里有大厅 {lobby.m_SteamID}，自动加入");
+            CoopSession.JoinSteam(lobby);
+            CoopPanel.Open();
         }
 
         private void Update()
         {
+            HookSteam();
             RunTimers();
             CoopSession.Update();
             Presence.Update();

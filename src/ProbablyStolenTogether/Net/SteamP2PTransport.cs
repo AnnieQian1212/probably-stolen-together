@@ -1,0 +1,292 @@
+using System;
+using System.Collections.Generic;
+using Steamworks;
+using UnityEngine;
+
+namespace ProbablyStolenTogether.Net
+{
+    /// <summary>
+    /// Steam P2P 传输层：ISteamNetworking（SendP2PPacket / ReadP2PPacket），允许走 Steam 中转，不需要端口转发。
+    /// 选这套老接口是因为它直接收发 byte[]；新的 SteamNetworkingSockets 收消息要用 Marshal，会被游戏的 mod 扫描器归为 native 能力。
+    ///
+    /// 每个包第一个字节是包类型：Hello/HelloAck 建立连接（相当于 TCP 的魔数交换），Data 承载会话消息，Bye 主动断开。
+    /// 主机只接受 <see cref="AcceptFrom"/> 允许的 SteamID（也就是自己大厅里的成员）。
+    /// 注意：可靠包最大约 1MB，不可靠包约 1200 字节；更大的数据（阶段 8 的完整快照）要在上层分片。
+    /// </summary>
+    public sealed class SteamP2PTransport : ITransport
+    {
+        private const int Channel = 0;
+        private const float TimeoutSeconds = 15f;
+        private const float HelloRetrySeconds = 1f;
+        private const float ConnectTimeoutSeconds = 20f;
+        public const int MaxReliablePayload = 1000 * 1024;
+
+        private enum PacketKind : byte { Hello = 1, HelloAck = 2, Data = 3, Bye = 4 }
+
+        private sealed class Peer
+        {
+            public int Id;
+            public CSteamID SteamId;
+            public bool Connected;
+            public float LastReceive;
+            public float StartedAt;
+            public float NextHello;
+        }
+
+        private readonly Dictionary<ulong, Peer> _bySteam = new Dictionary<ulong, Peer>();
+        private readonly Dictionary<int, Peer> _byId = new Dictionary<int, Peer>();
+        private readonly List<Peer> _scratch = new List<Peer>();
+        private byte[] _rx = new byte[64 * 1024];
+        private byte[] _tx = new byte[64 * 1024];
+        private Callback<P2PSessionRequest_t> _sessionRequest;
+        private Callback<P2PSessionConnectFail_t> _sessionFail;
+        private bool _isServer;
+        private bool _active;
+        private int _nextId = 1;
+
+        /// <summary>主机：判断是否接受某个 SteamID 的连接（通常是"是否在我的大厅里"）。</summary>
+        public Func<CSteamID, bool> AcceptFrom;
+
+        public string Name => "Steam P2P";
+        public bool IsActive => _active;
+
+        public event Action<int> PeerConnected;
+        public event Action<int, string> PeerDisconnected;
+        public event Action<int, byte[], int, int> DataReceived;
+
+        public static ulong SteamIdOf(ITransport t, int peerId) =>
+            t is SteamP2PTransport s && s._byId.TryGetValue(peerId, out var p) ? p.SteamId.m_SteamID : 0;
+
+        private void Begin()
+        {
+            SteamNetworking.AllowP2PPacketRelay(true);
+            _sessionRequest = Callback<P2PSessionRequest_t>.Create(OnSessionRequest);
+            _sessionFail = Callback<P2PSessionConnectFail_t>.Create(OnSessionFail);
+            _active = true;
+        }
+
+        public void StartHost()
+        {
+            _isServer = true;
+            Begin();
+        }
+
+        public void Connect(CSteamID host)
+        {
+            _isServer = false;
+            Begin();
+            float now = Time.unscaledTime;
+            var p = new Peer { Id = 0, SteamId = host, StartedAt = now, LastReceive = now, NextHello = now };
+            _bySteam[host.m_SteamID] = p;
+            InUse.Add(host.m_SteamID);
+            _byId[0] = p;
+        }
+
+        // ───────────── Steam 回调 ─────────────
+
+        private void OnSessionRequest(P2PSessionRequest_t req)
+        {
+            if (!_active) return;
+            var remote = req.m_steamIDRemote;
+            bool known = _bySteam.ContainsKey(remote.m_SteamID);
+            bool allowed = known || (_isServer && (AcceptFrom == null || AcceptFrom(remote)));
+            if (allowed)
+            {
+                SteamNetworking.AcceptP2PSessionWithUser(remote);
+            }
+            else
+            {
+                CoopLog.Warn($"拒绝了不在房间里的 SteamID {remote.m_SteamID} 的 P2P 请求");
+            }
+        }
+
+        // Steam 回调是在 SteamAPI.RunCallbacks 里触发的，不在回调里直接断开（会连带销毁回调对象），留到下一次 Poll 处理
+        private readonly List<(ulong steamId, string reason)> _pendingFailures = new List<(ulong, string)>();
+
+        private void OnSessionFail(P2PSessionConnectFail_t fail)
+        {
+            if (!_active) return;
+            _pendingFailures.Add((fail.m_steamIDRemote.m_SteamID, "P2PSessionFailed(" + fail.m_eP2PSessionError + ")"));
+        }
+
+        // ───────────── 每帧 ─────────────
+
+        public void Poll()
+        {
+            if (!_active) return;
+            float now = Time.unscaledTime;
+
+            if (_pendingFailures.Count > 0)
+            {
+                var failures = _pendingFailures.ToArray();
+                _pendingFailures.Clear();
+                foreach (var (steamId, reason) in failures)
+                    if (_bySteam.TryGetValue(steamId, out var failed)) Drop(failed, reason, sendBye: false);
+                if (!_active) return;
+            }
+
+            // 收包
+            while (_active && SteamNetworking.IsP2PPacketAvailable(out uint size, Channel))
+            {
+                if (size > _rx.Length) _rx = new byte[Math.Max((int)size, _rx.Length * 2)];
+                if (!SteamNetworking.ReadP2PPacket(_rx, (uint)_rx.Length, out uint got, out CSteamID from, Channel)) break;
+                if (got < 1) continue;
+                HandlePacket(from, (int)got, now);
+            }
+            if (!_active) return;
+
+            // 客机：重发 Hello 直到主机回应；超时
+            _scratch.Clear();
+            _scratch.AddRange(_byId.Values);
+            foreach (var p in _scratch)
+            {
+                if (!p.Connected)
+                {
+                    if (now - p.StartedAt > ConnectTimeoutSeconds) { Drop(p, "Timeout", sendBye: false); continue; }
+                    if (!_isServer && now >= p.NextHello)
+                    {
+                        p.NextHello = now + HelloRetrySeconds;
+                        SendControl(p.SteamId, PacketKind.Hello);
+                    }
+                }
+                else if (now - p.LastReceive > TimeoutSeconds)
+                {
+                    Drop(p, "Timeout", sendBye: false);
+                }
+            }
+        }
+
+        private void HandlePacket(CSteamID from, int length, float now)
+        {
+            var kind = (PacketKind)_rx[0];
+            _bySteam.TryGetValue(from.m_SteamID, out var p);
+
+            switch (kind)
+            {
+                case PacketKind.Hello:
+                    // 协议版本（第 2 个字节）不同时仍然建立连接，让会话层用 Hello 消息报出具体版本
+                    if (!_isServer) return;
+                    if (p == null)
+                    {
+                        if (AcceptFrom != null && !AcceptFrom(from)) return;
+                        p = new Peer { Id = _nextId++, SteamId = from, StartedAt = now };
+                        _bySteam[from.m_SteamID] = p;
+                        InUse.Add(from.m_SteamID);
+                        _byId[p.Id] = p;
+                    }
+                    p.LastReceive = now;
+                    SendControl(from, PacketKind.HelloAck);
+                    if (!p.Connected)
+                    {
+                        p.Connected = true;
+                        PeerConnected?.Invoke(p.Id);
+                    }
+                    return;
+
+                case PacketKind.HelloAck:
+                    if (_isServer || p == null) return;
+                    p.LastReceive = now;
+                    if (!p.Connected)
+                    {
+                        p.Connected = true;
+                        PeerConnected?.Invoke(p.Id);
+                    }
+                    return;
+
+                case PacketKind.Data:
+                    if (p == null || !p.Connected) return;
+                    p.LastReceive = now;
+                    DataReceived?.Invoke(p.Id, _rx, 1, length - 1);
+                    return;
+
+                case PacketKind.Bye:
+                    if (p != null) Drop(p, "RemoteConnectionClose", sendBye: false);
+                    return;
+            }
+        }
+
+        // ───────────── 发送 ─────────────
+
+        private readonly byte[] _ctrl = new byte[2];
+
+        private void SendControl(CSteamID to, PacketKind kind)
+        {
+            _ctrl[0] = (byte)kind;
+            _ctrl[1] = (byte)Protocol.Version;
+            SteamNetworking.SendP2PPacket(to, _ctrl, 2, EP2PSend.k_EP2PSendReliable, Channel);
+        }
+
+        public void Send(int peerId, byte[] data, int offset, int length, Delivery delivery)
+        {
+            if (!_byId.TryGetValue(peerId, out var p) || !p.Connected) return;
+            if (length + 1 > MaxReliablePayload)
+            {
+                CoopLog.Error($"消息太大（{length} 字节），Steam P2P 一次最多约 1MB，需要分片");
+                return;
+            }
+            if (_tx.Length < length + 1) _tx = new byte[Math.Max(length + 1, _tx.Length * 2)];
+            _tx[0] = (byte)PacketKind.Data;
+            Buffer.BlockCopy(data, offset, _tx, 1, length);
+            // 不可靠包超过约 1200 字节会被 Steam 拒收，大的自动改走可靠通道
+            var mode = delivery == Delivery.Reliable || length + 1 > 1100 ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay;
+            if (!SteamNetworking.SendP2PPacket(p.SteamId, _tx, (uint)(length + 1), mode, Channel))
+                CoopLog.Warn($"SendP2PPacket 失败（{length} 字节）");
+        }
+
+        public void DisconnectPeer(int peerId)
+        {
+            if (_byId.TryGetValue(peerId, out var p)) Drop(p, "LocalDisconnect", sendBye: true);
+        }
+
+        private void Drop(Peer p, string reason, bool sendBye)
+        {
+            if (!_byId.Remove(p.Id)) return;
+            _bySteam.Remove(p.SteamId.m_SteamID);
+            InUse.Remove(p.SteamId.m_SteamID);
+            if (sendBye)
+            {
+                // 先发 Bye，过一会儿再关会话，避免 Bye 还没发出去会话就被关掉
+                SendControl(p.SteamId, PacketKind.Bye);
+                CloseSessionLater(p.SteamId);
+            }
+            else
+            {
+                SteamNetworking.CloseP2PSessionWithUser(p.SteamId);
+            }
+            // 客机：没连上也要通知（连接失败）；主机：只通知已经连上的
+            if (p.Connected || !_isServer) PeerDisconnected?.Invoke(_isServer ? p.Id : -1, reason);
+        }
+
+        /// <summary>所有传输实例当前正在用的远端 SteamID，延迟关会话前检查，避免把刚重连的新会话关掉。</summary>
+        private static readonly HashSet<ulong> InUse = new HashSet<ulong>();
+
+        private static void CloseSessionLater(CSteamID id)
+        {
+            CoopRunner.After(1.5f, () =>
+            {
+                if (InUse.Contains(id.m_SteamID)) return;
+                try { SteamNetworking.CloseP2PSessionWithUser(id); } catch { }
+            });
+        }
+
+        public int GetPing(int peerId) => -1;
+
+        public void Shutdown()
+        {
+            if (!_active) return;
+            foreach (var p in new List<Peer>(_byId.Values))
+            {
+                SendControl(p.SteamId, PacketKind.Bye);
+                CloseSessionLater(p.SteamId);
+            }
+            _byId.Clear();
+            foreach (var id in _bySteam.Keys) InUse.Remove(id);
+            _bySteam.Clear();
+            _sessionRequest?.Dispose();
+            _sessionFail?.Dispose();
+            _sessionRequest = null;
+            _sessionFail = null;
+            _active = false;
+        }
+    }
+}

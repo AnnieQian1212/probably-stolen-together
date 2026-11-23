@@ -116,6 +116,82 @@ namespace ProbablyStolenTogether.Net
             return true;
         }
 
+        // ───────────── Steam ─────────────
+
+        public static bool IsSteam => Transport is SteamP2PTransport;
+        public static string RoomCode => SteamLobby.RoomCode;
+
+        /// <summary>主机：创建仅好友可见的 Steam 大厅。大厅建好后调用 <paramref name="onLobbyReady"/>（例如读档进店）。</summary>
+        public static bool HostSteam(Action onLobbyReady)
+        {
+            if (IsActive) Leave("restart");
+            if (!SteamLobby.SteamReady)
+            {
+                FailIdle(L.T("sess_steam_unavailable"));
+                return false;
+            }
+            var t = new SteamP2PTransport { AcceptFrom = SteamLobby.IsMember };
+            Begin(Role.Host, t);
+            t.StartHost();
+            State = SessionState.Hosting;
+            StatusDetail = L.T("sess_lobby_creating");
+            CoopLog.Info("作为主机创建 Steam 房间");
+            SteamLobby.Create(
+                lobby =>
+                {
+                    if (Transport != t) { SteamLobby.Leave(); return; } // 会话已经结束
+                    StatusDetail = L.T("sess_waiting_steam", SteamLobby.RoomCode);
+                    onLobbyReady?.Invoke();
+                },
+                why => CoopRunner.After(0f, () =>
+                {
+                    if (Transport == t) Fail(L.T("sess_lobby_failed", why));
+                }));
+            return true;
+        }
+
+        /// <summary>客机：加入 Steam 大厅，进去后和大厅主人建立 P2P 连接，然后走正常握手。</summary>
+        public static bool JoinSteam(Steamworks.CSteamID lobby)
+        {
+            if (IsActive) Leave("restart");
+            if (!SteamLobby.SteamReady)
+            {
+                FailIdle(L.T("sess_steam_unavailable"));
+                return false;
+            }
+            var t = new SteamP2PTransport();
+            Begin(Role.Client, t);
+            State = SessionState.Connecting;
+            StatusDetail = L.T("sess_lobby_joining");
+            CoopLog.Info($"作为客机加入 Steam 房间 {lobby.m_SteamID}");
+            SteamLobby.Join(lobby,
+                owner =>
+                {
+                    if (Transport != t) { SteamLobby.Leave(); return; }
+                    if (owner.m_SteamID == LocalIdentity.SteamId)
+                    {
+                        CoopRunner.After(0f, () => { if (Transport == t) Fail(L.T("sess_own_room")); });
+                        return;
+                    }
+                    string hostName = Steamworks.SteamFriends.GetFriendPersonaName(owner);
+                    StatusDetail = L.T("sess_connecting_steam", hostName);
+                    t.Connect(owner);
+                },
+                why => CoopRunner.After(0f, () =>
+                {
+                    if (Transport == t) Fail(L.T("sess_lobby_join_failed", why));
+                }));
+            return true;
+        }
+
+        /// <summary>没有会话时直接显示一条失败信息（例如 Steam 没运行）。</summary>
+        private static void FailIdle(string detail)
+        {
+            State = SessionState.Failed;
+            StatusDetail = detail;
+            LastReject = null;
+        }
+
         private static void Begin(Role role, ITransport transport)
         {
             Role = role;
@@ -162,6 +238,10 @@ namespace ProbablyStolenTogether.Net
                 t.PeerDisconnected -= OnPeerDisconnected;
                 t.DataReceived -= OnData;
                 try { t.Shutdown(); } catch (Exception e) { CoopLog.Warn("关闭网络时出错: " + e.Message); }
+                if (t is SteamP2PTransport)
+                {
+                    try { SteamLobby.Leave(); } catch (Exception e) { CoopLog.Warn("离开 Steam 大厅时出错: " + e.Message); }
+                }
             }
             Application.runInBackground = _prevRunInBackground;
             try { EmporiumOption.Instance?.ApplyFpsCap(); } catch { }

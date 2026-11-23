@@ -25,6 +25,7 @@
 - 只改逗号后面的文字，键名不要动；`{0}`、`{1}` 这类占位符要保留；`\n` 表示换行；`#` 开头的是注释。
 - 改完运行 `dotnet build` 会复制到游戏里；也可以直接改游戏目录 `Mods\ProbablyStolenTogether\Localization\` 里的文件，重启游戏生效（不用编译）。注意下次编译会用仓库里的版本覆盖游戏目录里的。
 - 某个键在中文文件里找不到时，会退回用英文文件里的文字。
+- 改完可以运行 `powershell -ExecutionPolicy Bypass -File tools\check-localization.ps1` 检查键名有没有写错、占位符有没有漏。
 
 ## 游戏内
 

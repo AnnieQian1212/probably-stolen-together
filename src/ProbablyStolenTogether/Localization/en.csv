@@ -22,8 +22,8 @@ main_header,Two-player co-op
 main_intro,Run the shop together with a friend. The host loads one of their saves and P2 joins.
 main_need_menu,Host or join from the main menu.
 main_host,Host a game
+main_join_code,Join with room code
 main_join_ip,Join by IP
-main_steam,Steam friends (stage 2)
 
 # ── Co-op panel: choose a save ──
 slot_header,Step 1: choose a save
@@ -42,7 +42,7 @@ ip_desc,"For the same LAN, or when the host forwards the TCP port."
 label_port,Port
 btn_host_ip,Host via IP
 steam_header,Steam friends lobby
-steam_desc,Play over the internet without port forwarding (coming in stage 2).
+steam_desc,"Friends can join from their Steam friends list, or with the room code. No port forwarding needed."
 btn_host_steam,Host via Steam
 
 # ── Co-op panel: join by IP ──
@@ -50,6 +50,22 @@ join_header,Join by IP
 join_intro,Enter the address and port the host gave you.
 label_address,Address
 btn_connect,Connect
+
+# ── Co-op panel: join with room code ──
+code_header,Join with room code
+code_intro,"Enter the host's room code. You can also right-click the host in your Steam friends list and pick ""Join Game""."
+label_room_code,Room code
+btn_join_code,Join
+err_bad_code,That room code doesn't look right.
+
+# ── Co-op panel: Steam room (host) ──
+# {0} room code
+status_room_code,Room code: {0}
+status_invite_hint,"Ask your friend to right-click you in the Steam friends list and pick ""Join Game"", or send them the room code."
+btn_copy_code,Copy room code
+btn_open_friends,Open friends list
+toast_code_copied,Room code copied
+toast_already_in_session,"You're already in a co-op game. Disconnect first."
 
 # ── Co-op panel: status ──
 status_header,Co-op status
@@ -106,6 +122,26 @@ sess_rejected_someone,Rejected {0}: {1}
 # {0} name
 sess_p2_joined,P2 {0} joined
 sess_joined,Joined P1 {0}
+sess_steam_unavailable,"Steam isn't running, so Steam co-op is unavailable."
+sess_lobby_creating,Creating room…
+# {0} room code
+sess_waiting_steam,Waiting for P2 (room code {0})
+# {0} reason
+sess_lobby_failed,Couldn't create the room ({0})
+sess_lobby_joining,Joining room…
+# {0} host's Steam name
+sess_connecting_steam,Connecting to {0}…
+# {0} reason
+sess_lobby_join_failed,Couldn't join the room: {0}
+sess_own_room,That's your own room.
+
+# ── Why joining a room failed ──
+lobby_full,The room is full
+lobby_gone,The room doesn't exist or has closed
+lobby_not_allowed,Only the host's Steam friends can join
+lobby_not_coop,That isn't a co-op room
+# {0} error code
+lobby_error,Something went wrong ({0})
 
 # ── Refusal reasons (short) ──
 reject_room_full,Room is full (2 players max)

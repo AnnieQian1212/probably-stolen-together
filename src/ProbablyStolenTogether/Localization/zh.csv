@@ -22,8 +22,8 @@ main_header,双人联机
 main_intro,和一位好友一起经营当铺。主机读取自己的存档，P2 加入后一起玩。
 main_need_menu,创建和加入房间请回到主菜单进行。
 main_host,创建房间
+main_join_code,房间码加入
 main_join_ip,IP 加入
-main_steam,Steam 好友（阶段 2）
 
 # ── 联机面板：选存档 ──
 slot_header,第 1 步：选择存档
@@ -42,7 +42,7 @@ ip_desc,适合同一局域网，或者主机做了 TCP 端口转发。
 label_port,端口
 btn_host_ip,用 IP 创建房间
 steam_header,Steam 好友大厅
-steam_desc,异地联机，不需要端口转发（阶段 2 开放）。
+steam_desc,好友可以从 Steam 好友列表直接加入，也可以输入房间码。不需要端口转发。
 btn_host_steam,用 Steam 创建房间
 
 # ── 联机面板：IP 加入 ──
@@ -50,6 +50,22 @@ join_header,IP 加入
 join_intro,填写主机告诉你的地址和端口。
 label_address,地址
 btn_connect,连接
+
+# ── 联机面板：房间码加入 ──
+code_header,房间码加入
+code_intro,输入主机给你的房间码。也可以在 Steam 好友列表里右键主机，选"加入游戏"。
+label_room_code,房间码
+btn_join_code,加入
+err_bad_code,房间码不对。
+
+# ── 联机面板：Steam 房间（主机看到的）──
+# {0} 房间码
+status_room_code,房间码：{0}
+status_invite_hint,让好友在 Steam 好友列表里右键你，选"加入游戏"。或者把房间码发给他。
+btn_copy_code,复制房间码
+btn_open_friends,打开好友列表
+toast_code_copied,房间码已复制
+toast_already_in_session,你已经在联机了，先断开再加入别的房间。
 
 # ── 联机面板：状态页 ──
 status_header,联机状态
@@ -106,6 +122,26 @@ sess_rejected_someone,拒绝了 {0} 的加入：{1}
 # {0} 名字
 sess_p2_joined,P2 {0} 已加入
 sess_joined,已加入 P1 {0} 的房间
+sess_steam_unavailable,Steam 没有运行，用不了 Steam 联机。
+sess_lobby_creating,正在创建房间…
+# {0} 房间码
+sess_waiting_steam,等待 P2 加入（房间码 {0}）
+# {0} 原因
+sess_lobby_failed,创建房间失败（{0}）
+sess_lobby_joining,正在加入房间…
+# {0} 主机的 Steam 名字
+sess_connecting_steam,正在连接 {0}…
+# {0} 原因
+sess_lobby_join_failed,加入房间失败：{0}
+sess_own_room,这是你自己的房间。
+
+# ── 加入房间失败的原因 ──
+lobby_full,房间已满
+lobby_gone,房间不存在，或者已经关了
+lobby_not_allowed,只有主机的 Steam 好友才能加入
+lobby_not_coop,这不是联机 mod 的房间
+# {0} 错误代码
+lobby_error,出错了（{0}）
 
 # ── 拒绝原因（简短）──
 reject_room_full,房间已满（最多 2 人）
