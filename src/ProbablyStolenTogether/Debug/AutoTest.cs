@@ -364,6 +364,8 @@ namespace ProbablyStolenTogether.Debugging
                 yield return Converge("营业中重连后两边一致（含当前顾客）", 30f);
                 yield return ClientDo("morning");
                 Record("营业中重连后客机没有弹出夜间报告", (LastReply?.S2 ?? "").StartsWith("hidden"), LastReply?.S2 ?? "(客机没回复)");
+                yield return ClientDo("shutterview");
+                Record("营业中重连后客机的卷帘门是开着的", LastReply?.S2 == "open", LastReply?.S2 ?? "(客机没回复)");
             }
         }
 
@@ -661,6 +663,12 @@ namespace ProbablyStolenTogether.Debugging
                     case "morning": extra = MorningInfo(); break;
                     case "bubble": extra = BubbleInfo(); break;
                     case "services": extra = StoreFlow.ServicesText(); break;
+                    case "shutterview":
+                        {
+                            var f = HarmonyLib.AccessTools.Field(typeof(StoreShutterButton), "isClosed");
+                            extra = StoreShutterButton.Instance == null || f == null ? "none" : ((bool)f.GetValue(StoreShutterButton.Instance) ? "closed" : "open");
+                            break;
+                        }
                     case "nightlogs": extra = MorningInfo(); break;
                     case "negostate": extra = NegoState(); break;
                     case "bargain":

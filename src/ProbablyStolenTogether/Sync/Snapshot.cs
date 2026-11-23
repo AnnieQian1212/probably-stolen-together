@@ -292,6 +292,13 @@ namespace ProbablyStolenTogether.Sync
             CoopRunner.After(0.5f, () =>
             {
                 if (!CoopSession.IsClient || !CoopSession.IsConnected) return;
+                // 单人游戏只会在早上读档，读完卷帘门总是关着的；营业中加入时要把卷帘门画面打开，不然看不到顾客
+                try
+                {
+                    if (PlayerStore.Instance.storeState == PlayerStore.StoreState.OPEN && StoreShutterButton.Instance != null)
+                        using (CoopWorld.Apply()) StoreShutterButton.Instance.OpenShutter();
+                }
+                catch (Exception e) { CoopLog.Warn("打开卷帘门画面出错: " + e.Message); }
                 CoopWorld.WorldLoaded = true;
                 ItemSync.OnLocalWorldLoaded();
                 CoopSession.Send(new WorldReadyMsg { SnapId = id }, Delivery.Reliable);
