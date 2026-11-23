@@ -229,6 +229,13 @@
 | 33 | 启用官方 mod 时邀请降级（Q1） | 本 mod 就是官方 mod，`ModSteamGuard` 总是开着，降级方案成为唯一方案 | `ModLoader.LoadModDll` 调用 `ModSteamGuard.Install()` |
 | 34 | 日志在 MelonLoader/Latest.log，导出在 UserData，按键在 MelonPreferences | 日志在 `Player.log`，导出在 `ModData\probably_stolen_together\`，设置用游戏的 `ModConfig` | `ModHelper.WriteModDataFileText`、`ModConfig.For` |
 | 35 | （未提）发布 | 补充：创意工坊发布需要游戏开发者验证；新增阶段 9 | `ModTrustList.VerifiedOnlyCapabilities`、`ModLoader.CheckEnableCore` |
+| 40 | 换日后同步夜间结果（结算、事件、物品模拟、房租） | 主机跑完原版换日并自动存档后，把新一天的整店快照发给客机，客机重新载入店铺场景；早上的夜间报告两边一样 | `EndOfDayUIManager.OnEndDayButtonClick` → `EndNight` → `SaveGame`；客机载入时 `EmporiumEntry.Start` 显示 `ShowMorningReport` |
+| 41 | 中途加入、重连发完整快照 | 快照 = 主机按 `SaveGame` 的方式编码各格子，再用游戏的 ES3 在内存里序列化 `PlayerStore` 和 `StoreStation`（不读写文件），客机把 `LoadGame` 里读存档文件的两句换成读快照，其余照原版执行。客机用一个假存档槽号，任何存档都会被拦下 | `PlayerStore.LoadGame`（`ES3.LoadInto`）、`PreLoadStore`；`ModScanner` 对 ES3 只在带路径参数时算 files |
+| 42 | 对方拖着的物品跟着光标移动、带对方颜色描边 | v0.1 先在对方光标的名字牌上显示"拿着 xxx"，物品图像跟随以后再做 | 物品图像在 PixelWindow 体系里，不是普通 UGUI，另做需要更多时间 |
+| 43 | 对方打开窗口时，被打开的对象角落显示标记 | v0.1 在屏幕右上角显示"P2 在看：储物箱、电话"，以后再改成画在物品角落 | 同上，物品在屏幕上的位置要从 PixelWindow 换算 |
+| 44 | 鉴定信息对没鉴定过的人隐藏（tooltip、交易平板、笔记本、扫描器） | v0.1 先做物品 tooltip；交易平板特征列表、笔记本、扫描器以后补 | `GameItemElement.GetTooltipBasic`；其余位置见 GAME_SYSTEMS 第 8 节 |
+| 45 | （未提）客机加入时正在玩单人 | 只能在主菜单加入（从好友列表点"加入游戏"时如果在店里，会提示回主菜单），免得没存档的单人进度被主机的店覆盖 | 加入后客机会载入主机的店铺场景 |
+| 46 | （未提）客机开枪、当面质问顾客 | v0.1 这两个操作只有主机能做，客机点了会提示 | 这两个流程依赖主机本地的界面状态（射击模式、鉴定面板），转成请求要更多工作 |
 | 38 | 关店：任何一方都可以点，先到先得（第 24 条补充） | 两人都同意才关店（用户 2026-11-22 确认） | `StoreShutterButton.EndAndClose` → `PlayerStore.EndDay` |
 | 39 | 出门：选背包和目的地合成一次提议 | 拆成三步：出门投票 → 选背包（先选定的算）→ 目的地投票（用户 2026-11-22 确认） | `StoreDoor.Clicked`、`StoreResponse.ShowAfterhourResponse`、`MapUIManager.Travel` |
 | 37 | 按 F8 手动导出状态 | F8 和它的画面提示只在开发版里有，正式版不编译进去；自动导出在正式版里只写文件不显示（用户 2026-11-22 要求） | `COOP_DEV` 编译符号（Debug 配置定义） |
