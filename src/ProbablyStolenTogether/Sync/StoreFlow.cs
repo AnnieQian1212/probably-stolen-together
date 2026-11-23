@@ -182,14 +182,23 @@ namespace ProbablyStolenTogether.Sync
             if (btn == null) return;
             if (s.storeState == PlayerStore.StoreState.OPEN)
             {
-                // 关店：两人都同意才关
-                Votes.HostPropose(VoteKind.CloseShop, player, "", "", () => btn.OnClick());
+                // 关店：两人都同意才关。现在按了也关不了（比如店里有不能送走的顾客）就不发起投票，和单人时点了没反应一样
+                if (ShutterWouldClose()) Votes.HostPropose(VoteKind.CloseShop, player, "", "", () => btn.OnClick());
             }
             else
             {
                 // 开店：先到先得
                 using (CoopWorld.Apply()) btn.OnClick();
             }
+        }
+
+        /// <summary>和 StoreShutterButton.OnClick 的判断一样：现在点卷帘门会不会真的关店。</summary>
+        internal static bool ShutterWouldClose()
+        {
+            var s = PlayerStore.Instance;
+            if (s == null || s.storeState != PlayerStore.StoreState.OPEN) return false;
+            if (s.lockShutterButtonFlag > 0 || s.isClientBeingArrested || s.isHandlingShootout) return false;
+            return s.CanEndDay() || s.devMode;
         }
 
         private static StoreBell _bell;
@@ -456,29 +465,29 @@ namespace ProbablyStolenTogether.Sync
         }
 
         // 议价按钮"用过没有"的状态在 BargainUIManager 的私有字段里，客机要照着设置才能和主机一样变灰。
-        // 每个字段单独用写死的名字取（游戏的 mod 扫描器要求反射目标能静态确定，不能用数组循环拼出来的名字）。
-        private static readonly AccessTools.FieldRef<BargainUIManager, bool>[] BargainFlagRefs =
+        // 每个字段用 AccessTools.Field(typeof(...), "写死的名字") 取：游戏的扫描器要求反射目标能静态确定，
+        // 而且不接受 FieldRefAccess<T, bool> 这种以系统类型为泛型参数的写法。
+        private static readonly System.Reflection.FieldInfo[] BargainFlagFields =
         {
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("discountOffered"),
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("markupOffered"),
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("markupApplied"),
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("blackmailOffered"),
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("blackmailApplied"),
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("buyingMarkupOffered"),
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("buyingDiscountOffered"),
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("buyingDiscountApplied"),
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("threatenOffered"),
-            AccessTools.FieldRefAccess<BargainUIManager, bool>("threatenApplied"),
+            AccessTools.Field(typeof(BargainUIManager), "discountOffered"),
+            AccessTools.Field(typeof(BargainUIManager), "markupOffered"),
+            AccessTools.Field(typeof(BargainUIManager), "markupApplied"),
+            AccessTools.Field(typeof(BargainUIManager), "blackmailOffered"),
+            AccessTools.Field(typeof(BargainUIManager), "blackmailApplied"),
+            AccessTools.Field(typeof(BargainUIManager), "buyingMarkupOffered"),
+            AccessTools.Field(typeof(BargainUIManager), "buyingDiscountOffered"),
+            AccessTools.Field(typeof(BargainUIManager), "buyingDiscountApplied"),
+            AccessTools.Field(typeof(BargainUIManager), "threatenOffered"),
+            AccessTools.Field(typeof(BargainUIManager), "threatenApplied"),
         };
-        private static readonly AccessTools.FieldRef<BargainUIManager, int>[] BargainPercentRefs =
+        private static readonly System.Reflection.FieldInfo[] BargainPercentFields =
         {
-            AccessTools.FieldRefAccess<BargainUIManager, int>("discountPercent"),
-            AccessTools.FieldRefAccess<BargainUIManager, int>("markupPercent"),
-            AccessTools.FieldRefAccess<BargainUIManager, int>("buyingMarkupPercent"),
-            AccessTools.FieldRefAccess<BargainUIManager, int>("buyingDiscountPercent"),
+            AccessTools.Field(typeof(BargainUIManager), "discountPercent"),
+            AccessTools.Field(typeof(BargainUIManager), "markupPercent"),
+            AccessTools.Field(typeof(BargainUIManager), "buyingMarkupPercent"),
+            AccessTools.Field(typeof(BargainUIManager), "buyingDiscountPercent"),
         };
-        private static readonly AccessTools.FieldRef<BargainUIManager, StoreClient> BargainTrackedClient =
-            AccessTools.FieldRefAccess<BargainUIManager, StoreClient>("trackedClient");
+        private static readonly System.Reflection.FieldInfo BargainTrackedClientField = AccessTools.Field(typeof(BargainUIManager), "trackedClient");
 
         internal static void BroadcastBargainState()
         {
@@ -487,9 +496,9 @@ namespace ProbablyStolenTogether.Sync
             {
                 var b = BargainUIManager.Instance;
                 int mask = 0;
-                for (int i = 0; i < BargainFlagRefs.Length; i++) if (BargainFlagRefs[i](b)) mask |= 1 << i;
+                for (int i = 0; i < BargainFlagFields.Length; i++) if ((bool)BargainFlagFields[i].GetValue(b)) mask |= 1 << i;
                 int pct = 0;
-                for (int i = 0; i < BargainPercentRefs.Length; i++) pct |= (Mathf.Clamp(BargainPercentRefs[i](b), 0, 255) & 0xFF) << (i * 8);
+                for (int i = 0; i < BargainPercentFields.Length; i++) pct |= (Mathf.Clamp((int)BargainPercentFields[i].GetValue(b), 0, 255) & 0xFF) << (i * 8);
                 CoopWorld.SendEvent(EventKind.BargainState, a: mask, b: pct);
             }
             catch (Exception e) { CoopLog.Warn("读取议价状态失败: " + e.Message); }
@@ -502,9 +511,9 @@ namespace ProbablyStolenTogether.Sync
             {
                 var b = BargainUIManager.Instance;
                 // 标记成"正在跟踪当前顾客"，免得它刷新时把我们写入的状态当成换了顾客而清掉
-                BargainTrackedClient(b) = PlayerStore.Instance.currentClientInstance?.GetClientBlueprint();
-                for (int i = 0; i < BargainFlagRefs.Length; i++) BargainFlagRefs[i](b) = (mask & (1 << i)) != 0;
-                for (int i = 0; i < BargainPercentRefs.Length; i++) BargainPercentRefs[i](b) = (pct >> (i * 8)) & 0xFF;
+                BargainTrackedClientField.SetValue(b, PlayerStore.Instance.currentClientInstance?.GetClientBlueprint());
+                for (int i = 0; i < BargainFlagFields.Length; i++) BargainFlagFields[i].SetValue(b, (mask & (1 << i)) != 0);
+                for (int i = 0; i < BargainPercentFields.Length; i++) BargainPercentFields[i].SetValue(b, (pct >> (i * 8)) & 0xFF);
                 using (CoopWorld.Apply()) b.RefreshUI();
             }
             catch (Exception e) { CoopLog.Warn("应用议价状态失败: " + e.Message); }
@@ -679,16 +688,12 @@ namespace ProbablyStolenTogether.Sync
 
         // ═════════════ 8. 出门 ═════════════
 
-        private static StoreDoor _door;
         private static bool _choosingBackpack;
 
         internal static void HostProposeGoOutside(int player)
         {
-            Votes.HostPropose(VoteKind.GoOutside, player, "", "", () =>
-            {
-                if (_door == null) _door = UnityEngine.Object.FindObjectOfType<StoreDoor>();
-                _door?.Clicked();
-            });
+            // 发起的人已经看过"后仓还有东西"的确认框了，投票通过后直接弹出选背包
+            Votes.HostPropose(VoteKind.GoOutside, player, "", "", () => StoreResponse.ShowAfterhourResponse());
         }
 
         /// <summary>主机：选背包的界面弹出来了（游戏自己的选择框），同时让客机也能选，谁先选算谁的。</summary>

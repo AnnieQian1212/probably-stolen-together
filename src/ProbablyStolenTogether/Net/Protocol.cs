@@ -535,6 +535,8 @@ namespace ProbablyStolenTogether.Net
         BargainState = 5,    // A=已用过的议价按钮位掩码, B=议价开关
         RequestRejected = 6, // S=原因文字键
         ChecksumMismatch = 7,// 客机发现校验值不一致，请主机也导出状态
+        TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
+        TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
     }
 
     public sealed class EventMsg : IMessage

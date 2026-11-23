@@ -138,6 +138,9 @@ namespace ProbablyStolenTogether.Sync
             b.AddFlexibleSpace();
             b.End();
             _window = b.Show();
+#if COOP_DEV
+            Debugging.AutoTest.OnVoteShown(id, Answer);
+#endif
         }
 
         private static void Answer(int voteId, bool accept)

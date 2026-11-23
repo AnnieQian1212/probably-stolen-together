@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    用游戏自己的 ModScanner 扫描本 mod 的 dll，结果和游戏启动时完全一样。
+    游戏 dll 只在本机引用（路径来自 Directory.Build.props.user），不会复制进仓库。
+    用法：dotnet run (在仓库根目录加 project 参数指向 tools\ScanCheck；可以在末尾附上 dll 路径)
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);MSB3277;CS1701;CS1702</NoWarn>
+    <GameManagedDir Condition="'$(GameManagedDir)' == ''">$(GameDir)\Probably Stolen_Data\Managed</GameManagedDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(GameManagedDir)\Assembly-CSharp.dll" />
+    <Reference Include="$(GameManagedDir)\Assembly-CSharp-firstpass.dll" />
+    <Reference Include="$(GameManagedDir)\DseCecil.dll" />
+    <Reference Include="$(GameManagedDir)\UnityEngine.CoreModule.dll" />
+    <Reference Include="$(GameManagedDir)\0Harmony.dll" />
+  </ItemGroup>
+</Project>

@@ -24,7 +24,8 @@ namespace ProbablyStolenTogether.Sync
         private static bool Prefix()
         {
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Shutter); return false; }
-            if (Gate.Host() && PlayerStore.Instance.storeState == PlayerStore.StoreState.OPEN)
+            // 现在关不了店时让原方法照常执行（它自己什么也不做），不发起投票
+            if (Gate.Host() && StoreFlow.ShutterWouldClose())
             {
                 Votes.HostPropose(VoteKind.CloseShop, 1, "", "", () => StoreShutterButton.Instance.OnClick());
                 return false;
@@ -376,8 +377,31 @@ namespace ProbablyStolenTogether.Sync
     {
         private static bool Prefix()
         {
+            // 后仓有东西时原版会先弹确认框：让点门的人自己先看到并确认（见 Out_GoOutsideConfirm），确认后才发起出门投票
+            if ((Gate.Client() || Gate.Host()) && MapUIManager.Instance != null && MapUIManager.Instance.IsShowingGoOutsideConfirm()) return true;
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.StoreDoor); return false; }
             if (Gate.Host()) { StoreFlow.HostProposeGoOutside(1); return false; }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.OnGoOutsideConfirm))]
+    internal static class Out_GoOutsideConfirm
+    {
+        private static bool Prefix(MapUIManager __instance)
+        {
+            if (Gate.Client())
+            {
+                __instance.confirmationPanel.SetActive(false);
+                CoopWorld.SendRequest(RequestKind.StoreDoor);
+                return false;
+            }
+            if (Gate.Host())
+            {
+                __instance.confirmationPanel.SetActive(false);
+                StoreFlow.HostProposeGoOutside(1);
+                return false;
+            }
             return true;
         }
     }

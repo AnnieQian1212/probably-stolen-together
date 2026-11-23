@@ -188,11 +188,14 @@ namespace ProbablyStolenTogether.Sync
 
         // ───── 校验值 ─────
 
-        private static readonly AccessTools.FieldRef<ItemFeature, bool> FeatureExposed = AccessTools.FieldRefAccess<ItemFeature, bool>("isFeatureExposed");
-        private static readonly AccessTools.FieldRef<ItemFeature, bool> FeatureDiscovered = AccessTools.FieldRefAccess<ItemFeature, bool>("isFeatureDiscovered");
+        // 不用泛型的 FieldRefAccess<T, bool>：游戏的扫描器会把泛型参数 bool 当成"反射系统类型"而拒绝加载
+        private static readonly System.Reflection.FieldInfo FeatureExposedField = AccessTools.Field(typeof(ItemFeature), "isFeatureExposed");
+        private static readonly System.Reflection.FieldInfo FeatureDiscoveredField = AccessTools.Field(typeof(ItemFeature), "isFeatureDiscovered");
+        private static bool FeatureExposed(ItemFeature f) => FeatureExposedField != null && (bool)FeatureExposedField.GetValue(f);
+        private static bool FeatureDiscovered(ItemFeature f) => FeatureDiscoveredField != null && (bool)FeatureDiscoveredField.GetValue(f);
 
         public static bool IsFeatureDiscovered(ItemFeature f) => FeatureDiscovered(f);
-        public static void SetFeatureDiscovered(ItemFeature f, bool v) => FeatureDiscovered(f) = v;
+        public static void SetFeatureDiscovered(ItemFeature f, bool v) => FeatureDiscoveredField?.SetValue(f, v);
 
         /// <summary>物品自身的状态（不含位置，不含容器内容）：标识、数量、标签、特征。</summary>
         public static uint StateHash(GameItem item)

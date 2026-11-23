@@ -35,6 +35,9 @@ namespace ProbablyStolenTogether
         {
             Overlay.Parent = transform;
             SceneManager.sceneLoaded += OnSceneLoaded;
+#if COOP_DEV
+            AutoTest.ParseArgs();
+#endif
         }
 
         private void Start()
@@ -68,6 +71,10 @@ namespace ProbablyStolenTogether
                 _startupLogged = true;
                 After(2f, LogStartupInfo);
                 After(2.5f, JoinFromLaunchArgs);
+#if COOP_DEV
+                var test = AutoTest.Begin();
+                if (test != null) StartCoroutine(test);
+#endif
             }
         }
 
@@ -129,6 +136,9 @@ namespace ProbablyStolenTogether
             CoopPanel.Update();
             Overlay.Update();
             StateDump.Update();
+#if COOP_DEV
+            AutoTest.Update();
+#endif
             if (Input.GetKeyDown(Config.PanelKey.Value)) CoopPanel.Toggle();
         }
 
