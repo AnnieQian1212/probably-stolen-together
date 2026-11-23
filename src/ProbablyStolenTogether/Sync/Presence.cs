@@ -93,14 +93,14 @@ namespace ProbablyStolenTogether.Sync
         {
             switch (s)
             {
-                case ScreenKind.MainMenu: return L.T("主菜单", "the main menu");
-                case ScreenKind.Loading: return L.T("加载中", "loading");
-                case ScreenKind.Store: return L.T("店里", "the shop");
-                case ScreenKind.Map: return L.T("地图", "the map");
-                case ScreenKind.Outside: return string.IsNullOrEmpty(detail) ? L.T("外面", "outside") : detail;
-                case ScreenKind.Shooting: return L.T("射击模式", "shooting mode");
-                case ScreenKind.Magnifying: return L.T("放大镜看顾客", "magnifier view");
-                case ScreenKind.EndOfDay: return L.T("结算平板", "the end-of-day tablet");
+                case ScreenKind.MainMenu: return L.T("place_menu");
+                case ScreenKind.Loading: return L.T("place_loading");
+                case ScreenKind.Store: return L.T("place_shop");
+                case ScreenKind.Map: return L.T("place_map");
+                case ScreenKind.Outside: return string.IsNullOrEmpty(detail) ? L.T("place_outside") : detail;
+                case ScreenKind.Shooting: return L.T("place_shooting");
+                case ScreenKind.Magnifying: return L.T("place_magnifying");
+                case ScreenKind.EndOfDay: return L.T("place_end_of_day");
                 default: return "?";
             }
         }

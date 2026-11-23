@@ -1,0 +1,153 @@
+# Probably Stolen Together —— 简体中文文字
+#
+# 改法：每行是"键名,文字"。只改第一个逗号后面的文字，键名不要动。
+# - 文字里可以有逗号。
+# - {0} {1} {2} 这类占位符会被替换成名字、数字等，请保留（位置可以挪）。
+# - \n 表示换行。
+# - # 开头的行是注释，游戏不读。
+# 改完保存（UTF-8 编码），重启游戏生效。
+# 英文在同一文件夹的 en.csv。某个键在这里找不到时，会退回用 en.csv 里的文字。
+
+# ── 主菜单 ──
+menu_button,联机
+
+# ── 联机面板：通用 ──
+panel_title,联机
+btn_close,关闭
+btn_back,返回
+btn_close_panel,关闭面板
+
+# ── 联机面板：首页 ──
+main_header,双人联机
+main_intro,和一位好友一起经营当铺。主机读取自己的存档，P2 加入后一起玩。
+main_need_menu,创建和加入房间请回到主菜单进行。
+main_host,创建房间
+main_join_ip,IP 加入
+main_steam,Steam 好友（阶段 2）
+
+# ── 联机面板：选存档 ──
+slot_header,第 1 步：选择存档
+slot_intro,主机读取这个存档，两人一起玩。
+slot_none,没有找到存档。请先在单人模式下开始一局游戏。
+slot_unnamed,存档
+# {0} 存档名  {1} 天数  {2} 信用点
+slot_label,{0} — 第 {1} 天，{2} 信用点
+
+# ── 联机面板：选联机方式 ──
+transport_header,第 2 步：选择联机方式
+# {0} 存档名
+transport_save,存档：{0}
+ip_header,IP 直连
+ip_desc,适合同一局域网，或者主机做了 TCP 端口转发。
+label_port,端口
+btn_host_ip,用 IP 创建房间
+steam_header,Steam 好友大厅
+steam_desc,异地联机，不需要端口转发（阶段 2 开放）。
+btn_host_steam,用 Steam 创建房间
+
+# ── 联机面板：IP 加入 ──
+join_header,IP 加入
+join_intro,填写主机告诉你的地址和端口。
+label_address,地址
+btn_connect,连接
+
+# ── 联机面板：状态页 ──
+status_header,联机状态
+status_not_connected,未联机
+status_local_ips,本机地址（把其中一个告诉 P2）：
+# {0} 对方编号  {1} 对方名字  {2} 对方所在画面  {3} 延迟毫秒
+status_partner,对方：P{0} {1}，在{2}，延迟 {3} ms
+status_client_note,阶段 1 只同步光标。你可以自己读一个存档进店里看对方的光标；联机期间客机不会写入存档。
+btn_close_room,关闭房间
+btn_disconnect,断开
+
+# ── 联机面板：被拒绝时的说明 ──
+reject_game_version_detail,两边的游戏版本不同，请都更新到同一版本。
+reject_mod_version_detail,两边的联机 mod 版本不同。
+reject_mod_list_detail,两边的 mod 不一致。请装好或停用下面的 mod，重启游戏后再连接（本 mod 不会自动传输或安装任何 mod）。
+# {0} 版本
+reject_host_line,主机：{0}
+reject_you_line,你：{0}
+# {0} mod 版本  {1} 协议版本
+mod_version_line,v{0}（协议 {1}）
+# {0} mod 名  {1} 版本
+diff_missing,你缺少：{0} v{1}
+diff_extra,主机没有：{0} v{1}（请停用）
+# {0} mod 名  {1} 主机的版本  {2} 你的版本
+diff_version,版本不同：{0}（主机 v{1}，你 v{2}）
+diff_from_workshop,（创意工坊）
+diff_from_local,（本地）
+btn_workshop,工坊页面
+
+# ── 联机面板：错误提示 ──
+err_port_range,端口要在 1024 到 65535 之间。
+err_need_address,请填写主机地址。
+# {0} 错误信息
+err_load_failed,读档失败：{0}
+# {0} 网址
+err_overlay,Steam 叠加层不可用，请手动打开：{0}
+err_ip_list,（读取失败：{0}）
+
+# ── 连接状态（面板和状态条里显示）──
+# {0} 端口
+sess_listen_failed,无法监听端口 {0}，可能被别的程序占用。
+sess_waiting,正在等待 P2 加入（端口 {0}）
+# {0} 地址  {1} 端口
+sess_connecting,正在连接 {0}:{1} …
+sess_net_init_failed,网络初始化失败
+sess_checking,已连上，正在校验版本和 mod 列表…
+# {0} 名字  {1} 原因
+sess_p2_left,P2 {0} 已断开（{1}），等待重新加入
+# {0} 原因
+sess_host_left,主机已断开（{0}）
+sess_connect_failed,连接失败（{0}）。请检查地址、端口和防火墙。
+# {0} 名字  {1} 拒绝原因
+sess_rejected_someone,拒绝了 {0} 的加入：{1}
+# {0} 名字
+sess_p2_joined,P2 {0} 已加入
+sess_joined,已加入 P1 {0} 的房间
+
+# ── 拒绝原因（简短）──
+reject_room_full,房间已满（最多 2 人）
+reject_protocol,联机 mod 的协议版本不同
+reject_mod_version,联机 mod 版本不同
+reject_game_version,游戏版本不同
+reject_mod_list,两边的 mod 列表不同
+reject_timeout,握手超时
+
+# ── 对方所在的画面（接在"在"后面）──
+place_menu,主菜单
+place_loading,加载中
+place_shop,店里
+place_map,地图
+place_outside,外面
+place_shooting,射击模式
+place_magnifying,放大镜看顾客
+place_end_of_day,结算平板
+
+# ── 左上角状态条 ──
+hud_hosting,联机 · 主机 · 等待 P2 加入
+hud_connecting,联机 · 连接中…
+hud_role_host,主机
+hud_role_client,客机
+# {0} 自己的编号  {1} 自己的角色  {2} 对方编号和名字  {3} 延迟毫秒
+hud_connected,联机 · {0} {1} · {2} · {3} ms
+# {0} 状态说明
+hud_other,联机 · {0}
+
+# ── 右上角：对方不在同一画面 ──
+# {0} 对方编号和名字  {1} 对方所在画面
+corner_partner_in,{0} 在{1}
+
+# ── 模组设置里的选项名 ──
+cfg_port,IP 直连端口（TCP）
+cfg_last_address,上次加入的地址
+cfg_cursor_rate,光标每秒同步次数
+cfg_panel_key,打开联机面板
+cfg_dump_key,导出联机状态（开发版）
+
+# ── 开发版专用（正式版不会显示）──
+# {0} 文件路径
+dev_dump_saved,联机状态已导出：{0}
+# {0} 错误信息
+dev_dump_failed,导出联机状态失败：{0}

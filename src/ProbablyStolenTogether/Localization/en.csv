@@ -1,0 +1,153 @@
+# Probably Stolen Together — English text
+#
+# Each line is "key,text". Only edit the text after the first comma; keep the key.
+# - Commas are fine inside the text.
+# - Keep placeholders like {0} {1} {2} (you can move them).
+# - \n is a line break.
+# - Lines starting with # are comments.
+# Save as UTF-8 and restart the game.
+# This file is also the fallback when a key is missing from another language.
+
+# ── Main menu ──
+menu_button,Co-op
+
+# ── Co-op panel: common ──
+panel_title,Co-op
+btn_close,Close
+btn_back,Back
+btn_close_panel,Close panel
+
+# ── Co-op panel: home ──
+main_header,Two-player co-op
+main_intro,Run the shop together with a friend. The host loads one of their saves and P2 joins.
+main_need_menu,Host or join from the main menu.
+main_host,Host a game
+main_join_ip,Join by IP
+main_steam,Steam friends (stage 2)
+
+# ── Co-op panel: choose a save ──
+slot_header,Step 1: choose a save
+slot_intro,The host loads this save and both of you play it.
+slot_none,No saves found. Start a game in single player first.
+slot_unnamed,Save
+# {0} save name  {1} day  {2} credits
+slot_label,"{0} — day {1}, {2} credits"
+
+# ── Co-op panel: choose a connection ──
+transport_header,Step 2: choose how to connect
+# {0} save name
+transport_save,Save: {0}
+ip_header,Direct IP
+ip_desc,"For the same LAN, or when the host forwards the TCP port."
+label_port,Port
+btn_host_ip,Host via IP
+steam_header,Steam friends lobby
+steam_desc,Play over the internet without port forwarding (coming in stage 2).
+btn_host_steam,Host via Steam
+
+# ── Co-op panel: join by IP ──
+join_header,Join by IP
+join_intro,Enter the address and port the host gave you.
+label_address,Address
+btn_connect,Connect
+
+# ── Co-op panel: status ──
+status_header,Co-op status
+status_not_connected,Not connected
+status_local_ips,This PC's addresses (give one to P2):
+# {0} partner number  {1} partner name  {2} partner's screen  {3} ping ms
+status_partner,"Partner: P{0} {1}, in {2}, {3} ms"
+status_client_note,Stage 1 only syncs cursors. Load any save to see your partner's cursor in the shop; the client never writes saves while connected.
+btn_close_room,Close room
+btn_disconnect,Disconnect
+
+# ── Co-op panel: why the connection was refused ──
+reject_game_version_detail,Game versions differ; update both to the same version.
+reject_mod_version_detail,The co-op mod versions differ.
+reject_mod_list_detail,"Your mods differ. Install or disable the mods below, restart the game, then reconnect (this mod never transfers or installs mods)."
+# {0} version
+reject_host_line,Host: {0}
+reject_you_line,You: {0}
+# {0} mod version  {1} protocol version
+mod_version_line,v{0} (protocol {1})
+# {0} mod name  {1} version
+diff_missing,You are missing: {0} v{1}
+diff_extra,Host doesn't have: {0} v{1} (disable it)
+# {0} mod name  {1} host version  {2} your version
+diff_version,"Version differs: {0} (host v{1}, you v{2})"
+diff_from_workshop," (Workshop)"
+diff_from_local," (local)"
+btn_workshop,Workshop
+
+# ── Co-op panel: errors ──
+err_port_range,Port must be between 1024 and 65535.
+err_need_address,Enter the host address.
+# {0} error message
+err_load_failed,Load failed: {0}
+# {0} URL
+err_overlay,Steam overlay unavailable; open manually: {0}
+err_ip_list,(failed: {0})
+
+# ── Connection status ──
+# {0} port
+sess_listen_failed,Cannot listen on port {0}; it may be in use.
+sess_waiting,Waiting for P2 (port {0})
+# {0} address  {1} port
+sess_connecting,Connecting to {0}:{1}…
+sess_net_init_failed,Network init failed
+sess_checking,"Connected, checking versions and mods…"
+# {0} name  {1} reason
+sess_p2_left,P2 {0} left ({1}); waiting
+# {0} reason
+sess_host_left,Host disconnected ({0})
+sess_connect_failed,"Connection failed ({0}). Check address, port and firewall."
+# {0} name  {1} reason
+sess_rejected_someone,Rejected {0}: {1}
+# {0} name
+sess_p2_joined,P2 {0} joined
+sess_joined,Joined P1 {0}
+
+# ── Refusal reasons (short) ──
+reject_room_full,Room is full (2 players max)
+reject_protocol,Co-op protocol version differs
+reject_mod_version,Co-op mod version differs
+reject_game_version,Game version differs
+reject_mod_list,Mod lists differ
+reject_timeout,Handshake timed out
+
+# ── Partner's screen (after "in") ──
+place_menu,the main menu
+place_loading,loading
+place_shop,the shop
+place_map,the map
+place_outside,outside
+place_shooting,shooting mode
+place_magnifying,magnifier view
+place_end_of_day,the end-of-day tablet
+
+# ── Top-left status bar ──
+hud_hosting,Co-op · Host · waiting for P2
+hud_connecting,Co-op · connecting…
+hud_role_host,Host
+hud_role_client,Client
+# {0} your number  {1} your role  {2} partner number and name  {3} ping ms
+hud_connected,Co-op · {0} {1} · {2} · {3} ms
+# {0} status text
+hud_other,Co-op · {0}
+
+# ── Top-right: partner is elsewhere ──
+# {0} partner number and name  {1} partner's screen
+corner_partner_in,{0} is in {1}
+
+# ── Mod settings labels ──
+cfg_port,Direct IP port (TCP)
+cfg_last_address,Last join address
+cfg_cursor_rate,Cursor updates per second
+cfg_panel_key,Open co-op panel
+cfg_dump_key,Dump co-op state (dev build)
+
+# ── Dev build only (never shown in the release build) ──
+# {0} file path
+dev_dump_saved,Co-op state saved: {0}
+# {0} error message
+dev_dump_failed,Failed to save co-op state: {0}

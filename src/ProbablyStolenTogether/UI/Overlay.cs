@@ -88,15 +88,18 @@ namespace ProbablyStolenTogether.UI
             string text;
             switch (CoopSession.State)
             {
-                case SessionState.Hosting: text = L.T("联机 · 主机 · 等待 P2 加入", "Co-op · Host · waiting for P2"); break;
-                case SessionState.Connecting: text = L.T("联机 · 连接中…", "Co-op · connecting…"); break;
+                case SessionState.Hosting: text = L.T("hud_hosting"); break;
+                case SessionState.Connecting: text = L.T("hud_connecting"); break;
                 case SessionState.Connected:
                     var r = CoopSession.Remote;
-                    string me = CoopSession.IsHost ? L.T("主机", "Host") : L.T("客机", "Client");
-                    text = $"{L.T("联机", "Co-op")} · <color=#{Hex(CoopSession.LocalColor)}>P{CoopSession.LocalPlayerNumber}</color> {me} · " +
-                           $"<color=#{Hex(r.Color)}>P{r.PlayerNumber} {Escape(r.Name)}</color> · {CoopSession.PingMs} ms";
+                    string me = CoopSession.IsHost ? L.T("hud_role_host") : L.T("hud_role_client");
+                    text = L.T("hud_connected",
+                        $"<color=#{Hex(CoopSession.LocalColor)}>P{CoopSession.LocalPlayerNumber}</color>",
+                        me,
+                        $"<color=#{Hex(r.Color)}>P{r.PlayerNumber} {Escape(r.Name)}</color>",
+                        CoopSession.PingMs);
                     break;
-                default: text = L.T("联机 · ", "Co-op · ") + CoopSession.StatusDetail; break;
+                default: text = L.T("hud_other", CoopSession.StatusDetail); break;
             }
             if (_status.Text.text != text) _status.Text.text = text;
         }
@@ -128,8 +131,9 @@ namespace ProbablyStolenTogether.UI
             _corner.Rect.gameObject.SetActive(visible);
             if (!visible) return;
             var remote = CoopSession.Remote;
-            string text = L.T($"<color=#{Hex(remote.Color)}>P{remote.PlayerNumber} {Escape(remote.Name)}</color> 在{Presence.DescribeRemote()}",
-                              $"<color=#{Hex(remote.Color)}>P{remote.PlayerNumber} {Escape(remote.Name)}</color> is in {Presence.DescribeRemote()}");
+            string text = L.T("corner_partner_in",
+                $"<color=#{Hex(remote.Color)}>P{remote.PlayerNumber} {Escape(remote.Name)}</color>",
+                Presence.DescribeRemote());
             if (_corner.Text.text != text) _corner.Text.text = text;
             _corner.Border.effectColor = remote.Color;
         }

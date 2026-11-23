@@ -90,12 +90,12 @@ namespace ProbablyStolenTogether.Net
             var t = new TcpTransport();
             if (!t.StartHost(port))
             {
-                StatusDetail = L.T($"无法监听端口 {port}，可能被别的程序占用。", $"Cannot listen on port {port}; it may be in use.");
+                StatusDetail = L.T("sess_listen_failed", port);
                 return false;
             }
             Begin(Role.Host, t);
             State = SessionState.Hosting;
-            StatusDetail = L.T($"正在等待 P2 加入（端口 {port}）", $"Waiting for P2 (port {port})");
+            StatusDetail = L.T("sess_waiting", port);
             CoopLog.Info($"作为主机开始监听，端口 {port}");
             return true;
         }
@@ -106,11 +106,11 @@ namespace ProbablyStolenTogether.Net
             var t = new TcpTransport();
             Begin(Role.Client, t);
             State = SessionState.Connecting;
-            StatusDetail = L.T($"正在连接 {address}:{port} …", $"Connecting to {address}:{port}…");
+            StatusDetail = L.T("sess_connecting", address, port);
             CoopLog.Info($"作为客机连接 {address}:{port}");
             if (!t.Connect(address, port))
             {
-                Fail(L.T("网络初始化失败", "Network init failed"));
+                Fail(L.T("sess_net_init_failed"));
                 return false;
             }
             return true;
@@ -263,7 +263,7 @@ namespace ProbablyStolenTogether.Net
             else
             {
                 CoopLog.Info("已连上主机，发送握手");
-                StatusDetail = L.T("已连上，正在校验版本和 mod 列表…", "Connected, checking versions and mods…");
+                StatusDetail = L.T("sess_checking");
                 SendTo(peerId, BuildHello(), Delivery.Reliable);
             }
         }
@@ -279,7 +279,7 @@ namespace ProbablyStolenTogether.Net
                     CoopLog.Warn($"P2 {name} 断开: {reason}");
                     Remote = null;
                     State = SessionState.Hosting;
-                    StatusDetail = L.T($"P2 {name} 已断开（{reason}），等待重新加入", $"P2 {name} left ({reason}); waiting");
+                    StatusDetail = L.T("sess_p2_left", name, reason);
                     RemoteLeft?.Invoke(reason);
                 }
             }
@@ -291,9 +291,9 @@ namespace ProbablyStolenTogether.Net
                 if (State == SessionState.Rejected || LastReject != null)
                     Fail(StatusDetail);
                 else if (wasConnected)
-                    Fail(L.T($"主机已断开（{reason}）", $"Host disconnected ({reason})"));
+                    Fail(L.T("sess_host_left", reason));
                 else
-                    Fail(L.T($"连接失败（{reason}）。请检查地址、端口和防火墙。", $"Connection failed ({reason}). Check address, port and firewall."));
+                    Fail(L.T("sess_connect_failed", reason));
             }
         }
 
@@ -385,7 +385,7 @@ namespace ProbablyStolenTogether.Net
                         Transport.DisconnectPeer(peerId);
                 });
                 if (Remote == null)
-                    StatusDetail = L.T($"拒绝了 {hello.PlayerName} 的加入：{RejectText(reason.Value)}", $"Rejected {hello.PlayerName}: {RejectText(reason.Value)}");
+                    StatusDetail = L.T("sess_rejected_someone", hello.PlayerName, RejectText(reason.Value));
                 return;
             }
 
@@ -398,7 +398,7 @@ namespace ProbablyStolenTogether.Net
                 Color = ClientColor,
             };
             State = SessionState.Connected;
-            StatusDetail = L.T($"P2 {Remote.Name} 已加入", $"P2 {Remote.Name} joined");
+            StatusDetail = L.T("sess_p2_joined", Remote.Name);
             CoopLog.Info($"P2 {Remote.Name} 握手完成（peer {peerId}，SteamID {hello.SteamId}）");
             SendTo(peerId, new WelcomeMsg { HostName = LocalIdentity.Name, HostSteamId = LocalIdentity.SteamId }, Delivery.Reliable);
             Connected?.Invoke();
@@ -415,7 +415,7 @@ namespace ProbablyStolenTogether.Net
                 Color = HostColor,
             };
             State = SessionState.Connected;
-            StatusDetail = L.T($"已加入 P1 {Remote.Name} 的房间", $"Joined P1 {Remote.Name}");
+            StatusDetail = L.T("sess_joined", Remote.Name);
             CoopLog.Info($"握手完成，主机是 {Remote.Name}（SteamID {welcome.HostSteamId}）");
             Connected?.Invoke();
         }
@@ -435,12 +435,12 @@ namespace ProbablyStolenTogether.Net
         {
             switch (r)
             {
-                case RejectReason.RoomFull: return L.T("房间已满（最多 2 人）", "Room is full (2 players max)");
-                case RejectReason.ProtocolMismatch: return L.T("联机 mod 的协议版本不同", "Co-op protocol version differs");
-                case RejectReason.ModVersionMismatch: return L.T("联机 mod 版本不同", "Co-op mod version differs");
-                case RejectReason.GameVersionMismatch: return L.T("游戏版本不同", "Game version differs");
-                case RejectReason.ModListMismatch: return L.T("两边的 mod 列表不同", "Mod lists differ");
-                case RejectReason.HandshakeTimeout: return L.T("握手超时", "Handshake timed out");
+                case RejectReason.RoomFull: return L.T("reject_room_full");
+                case RejectReason.ProtocolMismatch: return L.T("reject_protocol");
+                case RejectReason.ModVersionMismatch: return L.T("reject_mod_version");
+                case RejectReason.GameVersionMismatch: return L.T("reject_game_version");
+                case RejectReason.ModListMismatch: return L.T("reject_mod_list");
+                case RejectReason.HandshakeTimeout: return L.T("reject_timeout");
                 default: return r.ToString();
             }
         }

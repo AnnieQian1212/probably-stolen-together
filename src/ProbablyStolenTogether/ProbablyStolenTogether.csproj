@@ -45,6 +45,8 @@
 
   <ItemGroup>
     <None Include="manifest.xml" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 界面文字（游戏的 mod 加载器启动时读进内存），改文字只需改这两个文件，不用重新编译 -->
+    <None Include="Localization\*.csv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Target Name="CoopCheckGameDir" BeforeTargets="ResolveAssemblyReferences">
@@ -64,6 +66,7 @@
       <CoopModFiles Include="$(TargetPath)" />
       <CoopModFiles Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
       <CoopModFiles Include="$(TargetDir)manifest.xml" />
+      <CoopLocFiles Include="$(TargetDir)Localization\*.csv" />
       <CoopObsolete Include="$(GameDir)\Mods\ProbablyStolenTogether.dll;$(GameDir)\Mods\ProbablyStolenTogether.pdb;$(GameDir)\UserLibs\LiteNetLib.dll" />
       <CoopObsolete Condition="'$(SecondGameDir)' != ''" Include="$(SecondGameDir)\Mods\ProbablyStolenTogether.dll;$(SecondGameDir)\Mods\ProbablyStolenTogether.pdb;$(SecondGameDir)\UserLibs\LiteNetLib.dll" />
     </ItemGroup>
@@ -71,9 +74,11 @@
     <Delete Files="@(CoopObsolete)" ContinueOnError="WarnAndContinue" />
 
     <Copy SourceFiles="@(CoopModFiles)" DestinationFolder="$(GameDir)\Mods\$(CoopModFolderName)" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
+    <Copy SourceFiles="@(CoopLocFiles)" DestinationFolder="$(GameDir)\Mods\$(CoopModFolderName)\Localization" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
     <Message Importance="high" Text="[Coop] 已部署到 $(GameDir)\Mods\$(CoopModFolderName)" />
 
     <Copy Condition="'$(SecondGameDir)' != ''" SourceFiles="@(CoopModFiles)" DestinationFolder="$(SecondGameDir)\Mods\$(CoopModFolderName)" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
+    <Copy Condition="'$(SecondGameDir)' != ''" SourceFiles="@(CoopLocFiles)" DestinationFolder="$(SecondGameDir)\Mods\$(CoopModFolderName)\Localization" SkipUnchangedFiles="true" Retries="2" RetryDelayMilliseconds="500" ContinueOnError="WarnAndContinue" />
     <Message Condition="'$(SecondGameDir)' != ''" Importance="high" Text="[Coop] 已部署到 $(SecondGameDir)\Mods\$(CoopModFolderName)" />
   </Target>
 

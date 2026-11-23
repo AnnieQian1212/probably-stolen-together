@@ -31,15 +31,14 @@ namespace ProbablyStolenTogether.Debugging
                 ModHelper.WriteModDataFileText(ModInfo.Id, "dumps/" + file, Build(reason));
                 CoopLog.Info($"状态已导出: {ModHelper.GetModDataFolder(ModInfo.Id)}/dumps/{file}");
 #if COOP_DEV
-                UI.Overlay.Toast(L.T($"联机状态已导出：ModData\\{ModInfo.Id}\\dumps\\{file}",
-                                     $"Co-op state saved: ModData\\{ModInfo.Id}\\dumps\\{file}"));
+                UI.Overlay.Toast(L.T("dev_dump_saved", $"ModData\\{ModInfo.Id}\\dumps\\{file}"));
 #endif
             }
             catch (Exception e)
             {
                 CoopLog.Error("导出状态失败: " + e.Message);
 #if COOP_DEV
-                UI.Overlay.Toast(L.T("导出联机状态失败：", "Failed to save co-op state: ") + e.Message);
+                UI.Overlay.Toast(L.T("dev_dump_failed", e.Message));
 #endif
             }
         }

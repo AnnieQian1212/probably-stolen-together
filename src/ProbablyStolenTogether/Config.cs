@@ -23,12 +23,12 @@ namespace ProbablyStolenTogether
         public static void Init()
         {
             var cfg = ModConfig.For(ModInfo.Id);
-            Port = cfg.Define("port", 7777, Section, () => L.T("IP 直连端口（TCP）", "Direct IP port (TCP)"), 1024, 65535);
-            LastJoinAddress = cfg.Define("last_join_address", "127.0.0.1", Section, () => L.T("上次加入的地址", "Last join address"));
-            CursorSendRate = cfg.Define("cursor_rate", 20, Section, () => L.T("光标每秒同步次数", "Cursor updates per second"), 5, 60);
-            PanelKey = cfg.DefineEnum("panel_key", KeyCode.F7, KeysSection, () => L.T("打开联机面板", "Open co-op panel"));
+            Port = cfg.Define("port", 7777, Section, () => L.T("cfg_port"), 1024, 65535);
+            LastJoinAddress = cfg.Define("last_join_address", "127.0.0.1", Section, () => L.T("cfg_last_address"));
+            CursorSendRate = cfg.Define("cursor_rate", 20, Section, () => L.T("cfg_cursor_rate"), 5, 60);
+            PanelKey = cfg.DefineEnum("panel_key", KeyCode.F7, KeysSection, () => L.T("cfg_panel_key"));
 #if COOP_DEV
-            DumpKey = cfg.DefineEnum("dump_key", KeyCode.F8, KeysSection, () => L.T("导出联机状态（开发版）", "Dump co-op state (dev build)"));
+            DumpKey = cfg.DefineEnum("dump_key", KeyCode.F8, KeysSection, () => L.T("cfg_dump_key"));
 #endif
         }
     }

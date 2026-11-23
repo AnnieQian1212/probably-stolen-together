@@ -19,6 +19,13 @@
 4. 第一次需要在游戏的"模组"菜单里启用本 mod 并重启游戏。
 5. 网络冒烟测试（不需要游戏）：`dotnet run --project tests/NetSmokeTest`。
 
+## 改界面文字
+
+所有界面文字都在 `src/ProbablyStolenTogether/Localization/zh.csv`（中文）和 `en.csv`（英文）里，每行是 `键名,文字`：
+- 只改逗号后面的文字，键名不要动；`{0}`、`{1}` 这类占位符要保留；`\n` 表示换行；`#` 开头的是注释。
+- 改完运行 `dotnet build` 会复制到游戏里；也可以直接改游戏目录 `Mods\ProbablyStolenTogether\Localization\` 里的文件，重启游戏生效（不用编译）。注意下次编译会用仓库里的版本覆盖游戏目录里的。
+- 某个键在中文文件里找不到时，会退回用英文文件里的文字。
+
 ## 游戏内
 
 - 主菜单"联机"按钮：创建房间、IP 加入

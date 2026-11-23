@@ -69,8 +69,8 @@ namespace ProbablyStolenTogether.UI
             // 去掉本地化组件，否则它会把文字改回"模组"（按类型判断，不用反射）
             foreach (var c in _button.GetComponentsInChildren<TMPLocalizer>(true)) UnityEngine.Object.DestroyImmediate(c);
             foreach (var c in _button.GetComponentsInChildren<UnityEngine.Localization.Components.LocalizeStringEvent>(true)) UnityEngine.Object.DestroyImmediate(c);
-            foreach (var t in _button.GetComponentsInChildren<TMP_Text>(true)) t.text = L.T("联机", "Co-op");
-            foreach (var t in _button.GetComponentsInChildren<Text>(true)) t.text = L.T("联机", "Co-op");
+            foreach (var t in _button.GetComponentsInChildren<TMP_Text>(true)) t.text = L.T("menu_button");
+            foreach (var t in _button.GetComponentsInChildren<Text>(true)) t.text = L.T("menu_button");
 
             // 换掉点击事件：Inspector 里绑定的持久监听 RemoveAllListeners 删不掉，只能整个替换
             bool hooked = false;
@@ -136,7 +136,7 @@ namespace ProbablyStolenTogether.UI
         {
             if (!_inMenu || !_useFallback || CoopPanel.IsOpen) return;
             float s = Overlay.UiScale;
-            if (GUI.Button(new Rect(16 * s, Screen.height - 56 * s, 140 * s, 40 * s), L.T("联机", "Co-op")))
+            if (GUI.Button(new Rect(16 * s, Screen.height - 56 * s, 140 * s, 40 * s), L.T("menu_button")))
                 CoopPanel.Open();
         }
     }
