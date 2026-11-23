@@ -160,6 +160,12 @@ namespace ProbablyStolenTogether.Debugging
                     yield return Converge("顾客离开后两边一致", 15f);
                 }
 
+                // ── 交易平板和议价 ──
+                yield return Trade();
+
+                // ── 营业中、店里有顾客时断线重连（由外部脚本关掉客机再重开） ──
+                yield return MidBusinessReconnect();
+
                 // ── 关店投票（客机发起，主机自动同意） ──
                 // 店里有不能送走的顾客（例如安全检查员）时游戏本身不让关店：先由主机把顾客都打发走
                 for (int i = 0; i < 6 && !StoreFlow.ShutterWouldClose(); i++)
@@ -183,21 +189,180 @@ namespace ProbablyStolenTogether.Debugging
             // ── 结算换日 ──
             yield return EndDay();
 
-            // ── 断线重连（由外部脚本关掉客机再重开） ──
-            Log("等待断线测试：请关掉客机进程");
-            yield return Wait(() => !CoopSession.IsConnected, 180f);
-            Record("检测到客机掉线", !CoopSession.IsConnected, "");
-            if (!CoopSession.IsConnected)
-            {
-                yield return Delay(2f);
-                Record("主机进入等待重连", DisconnectFlow.HostWaiting, "");
-                Log("等待客机重新加入");
-                yield return Wait(() => CoopWorld.HostActive, 240f);
-                Record("客机重新加入", CoopWorld.HostActive, "");
-                if (CoopWorld.HostActive) yield return Converge("重连后两边一致", 30f);
-            }
-
             yield return Finish();
+        }
+
+        private static List<GameItem> NonOwnedBack()
+        {
+            var e = EmporiumEntry.Instance;
+            if (e == null) return new List<GameItem>();
+            return e.GetBackInvItems().Where(i => i != null && !GeneralHelper.IsItemOwned(i)).ToList();
+        }
+
+        /// <summary>店里所有不属于玩家的物品：数量和所在格子（找卖东西的顾客把东西放在哪）。</summary>
+        private static string NonOwnedAll()
+        {
+            var parts = new List<string>();
+            CoopWorld.ForEachItem((item, inv, r) =>
+            {
+                if (!GeneralHelper.IsItemOwned(item)) parts.Add($"{item.identifier}@{r.Kind}:{r.Owner}");
+            });
+            return parts.Count == 0 ? "0" : $"{parts.Count}: {string.Join(", ", parts.Take(6))}";
+        }
+
+        private static string NegoState() => $"owner={StoreFlow.NegotiationOwner} {StoreFlow.BargainStateText()}";
+
+        /// <summary>找顾客做生意：买一次（顾客卖东西）、卖一次（顾客买东西）、按一次议价按钮。最多换 10 个顾客。</summary>
+        private static IEnumerator Trade()
+        {
+            bool bought = false, sold = false, bargained = false;
+            for (int k = 0; k < 10 && !(bought && sold && bargained); k++)
+            {
+                if (PlayerStore.Instance.storeState != PlayerStore.StoreState.OPEN) break;
+                if (PlayerStore.Instance.currentClientInstance == null)
+                {
+                    yield return ClientDo("bell");
+                    yield return Wait(() => PlayerStore.Instance.currentClientInstance != null, 25f);
+                    if (PlayerStore.Instance.currentClientInstance == null) continue;
+                    yield return Delay(3f);
+                }
+                var bp = PlayerStore.Instance.currentClientInstance.GetClientBlueprint();
+                Log($"顾客 {bp.identifier}（意图 {bp.clientIntent}，交易台上顾客的东西 {NonOwnedBack().Count} 件，店里所有不属于玩家的东西 {NonOwnedAll()}）");
+                // 推进对话直到顾客摆出东西或者等着交易
+                for (int i = 0; i < 8 && PlayerStore.Instance.currentClientInstance != null && NonOwnedBack().Count == 0; i++)
+                {
+                    var d = DialogUIManager.Instance;
+                    if (d == null) break;
+                    yield return ClientDo(d.IsChoice() ? "choice" : "advance", "0");
+                    yield return Delay(1.5f);
+                }
+                if (PlayerStore.Instance.currentClientInstance == null) continue;
+                bp = PlayerStore.Instance.currentClientInstance.GetClientBlueprint();
+                Log($"  对话后：交易台上顾客的东西 {NonOwnedBack().Count} 件，店里所有不属于玩家的东西 {NonOwnedAll()}");
+
+                if (!bargained)
+                {
+                    bargained = true;
+                    var type = NonOwnedBack().Count > 0 ? BargainType.BuyingDiscount : BargainType.Discount;
+                    yield return ClientDo("bargain", $"{(int)type},10");
+                    yield return Delay(2f);
+                    yield return ClientDo("negostate");
+                    string mine = NegoState(), theirs = LastReply?.S2 ?? "(客机没回复)";
+                    Record($"客机按议价按钮（{type} 10%）后两边议价状态一致", mine == theirs, $"主机 {mine} / 客机 {theirs}");
+                    Record("议价后这一轮归 P2", StoreFlow.NegotiationOwner == 2, $"归属 P{StoreFlow.NegotiationOwner}");
+                    if (StoreFlow.NegotiationOwner == 2 && PlayerStore.Instance.currentClientInstance != null)
+                    {
+                        int cash0 = PlayerStore.Instance.playerCash;
+                        int items0 = NonOwnedBack().Count;
+                        NegociationUIManager.Instance.OnBuyAllClick();
+                        NegociationUIManager.Instance.OnSellAllClick();
+                        yield return Delay(1f);
+                        Record("这一轮归 P2 时主机点交易按钮被拦下", PlayerStore.Instance.playerCash == cash0 && NonOwnedBack().Count == items0, $"金钱 {cash0} → {PlayerStore.Instance.playerCash}");
+                    }
+                    if (PlayerStore.Instance.currentClientInstance == null) { Log("顾客议价后走了"); continue; }
+                }
+
+                // 卖东西的顾客把货摆在柜台（前面）上，玩家要先把货拖到交易台（后面）才能买
+                if (!bought && bp.IsClientSelling() && NonOwnedBack().Count == 0)
+                {
+                    GameItem goods = null;
+                    foreach (var (r, inv) in CoopWorld.FixedInventories())
+                        if (r.Kind == CoopWorld.InvFront) goods = inv.childItems.FirstOrDefault(i => i != null && !GeneralHelper.IsItemOwned(i));
+                    if (goods != null)
+                    {
+                        int uid = goods.uniqueId;
+                        yield return ClientDo("moveto", uid + ",back");
+                        yield return Wait(() => CoopWorld.RefOf(CoopWorld.FindItem(uid)?.parentInventory).Kind == CoopWorld.InvBack, 10f);
+                        Record("客机把顾客摆出的货拖到交易台", CoopWorld.RefOf(CoopWorld.FindItem(uid)?.parentInventory).Kind == CoopWorld.InvBack, $"{goods.identifier} uid={uid}，客机回复 {LastReply?.S}");
+                        yield return Delay(1f);
+                    }
+                }
+
+                if (!bought && NonOwnedBack().Count > 0)
+                {
+                    int cash0 = PlayerStore.Instance.playerCash;
+                    int n = NonOwnedBack().Count;
+                    yield return ClientDo("nego", "BuyAll");
+                    yield return Wait(() => PlayerStore.Instance.playerCash != cash0 || NonOwnedBack().Count != n, 10f);
+                    if (PlayerStore.Instance.playerCash < cash0)
+                    {
+                        bought = true;
+                        Record("客机在交易平板上买下顾客的东西", true, $"金钱 {cash0} → {PlayerStore.Instance.playerCash}，{n} 件");
+                        yield return Delay(2f);
+                        yield return Converge("买东西后两边一致", 15f);
+                        Record("成交后这一轮的归属解除", StoreFlow.NegotiationOwner == 0, $"归属 P{StoreFlow.NegotiationOwner}");
+                    }
+                    else Log($"没买成（可能钱不够：现金 {cash0}）");
+                }
+                else if (!sold && bp.IsClientBuying())
+                {
+                    GameItem want = null;
+                    foreach (var (r, inv) in CoopWorld.FixedInventories())
+                    {
+                        if (r.Kind != CoopWorld.InvMain) continue;
+                        want = inv.childItems.FirstOrDefault(i => i != null && GeneralHelper.IsItemOwned(i) && bp.IsClientBuyingThisItem(i));
+                    }
+                    if (want != null)
+                    {
+                        int uid = want.uniqueId;
+                        yield return ClientDo("moveto", uid + ",back");
+                        yield return Wait(() => CoopWorld.RefOf(CoopWorld.FindItem(uid)?.parentInventory).Kind == CoopWorld.InvBack, 10f);
+                        bool placed = CoopWorld.RefOf(CoopWorld.FindItem(uid)?.parentInventory).Kind == CoopWorld.InvBack;
+                        Record("客机把要卖的东西放到交易台", placed, $"{want.identifier} uid={uid}");
+                        if (placed)
+                        {
+                            int cash0 = PlayerStore.Instance.playerCash;
+                            yield return ClientDo("nego", "SellAll");
+                            yield return Wait(() => PlayerStore.Instance.playerCash != cash0, 10f);
+                            if (PlayerStore.Instance.playerCash > cash0)
+                            {
+                                sold = true;
+                                Record("客机在交易平板上把东西卖给顾客", true, $"金钱 {cash0} → {PlayerStore.Instance.playerCash}");
+                                yield return Delay(2f);
+                                yield return Converge("卖东西后两边一致", 15f);
+                            }
+                            else Log("没卖成（顾客可能钱不够，弹了确认框）");
+                        }
+                    }
+                    else Log($"主库存里没有 {bp.identifier} 想买的东西");
+                }
+
+                if (PlayerStore.Instance.currentClientInstance != null && !(bought && sold && bargained))
+                {
+                    PlayerStore.Instance.DismissCurrentClient();
+                    yield return Delay(3f);
+                }
+            }
+            if (!bought) Log("这次没测到买东西（没碰到能买的顾客）");
+            if (!sold) Log("这次没测到卖东西（没碰到想买库存里东西的顾客）");
+        }
+
+        private static IEnumerator MidBusinessReconnect()
+        {
+            if (PlayerStore.Instance.storeState != PlayerStore.StoreState.OPEN) yield break;
+            if (PlayerStore.Instance.currentClientInstance == null)
+            {
+                yield return ClientDo("bell");
+                yield return Wait(() => PlayerStore.Instance.currentClientInstance != null, 25f);
+                yield return Delay(3f);
+            }
+            string before = Report();
+            Log("等待断线测试：请关掉客机进程（" + before + "）");
+            yield return Wait(() => !CoopSession.IsConnected, 180f);
+            Record("营业中检测到客机掉线", !CoopSession.IsConnected, "");
+            if (CoopSession.IsConnected) yield break;
+            yield return Delay(2f);
+            Record("主机进入等待重连", DisconnectFlow.HostWaiting, "");
+            string during = Report();
+            Log("等待客机重新加入");
+            yield return Wait(() => CoopWorld.HostActive, 240f);
+            Record("客机在营业中重新加入", CoopWorld.HostActive, "");
+            Record("等待重连期间店里没有变化", before == during, $"\n      掉线前 {before}\n      等待中 {during}");
+            if (CoopWorld.HostActive)
+            {
+                yield return Delay(3f);
+                yield return Converge("营业中重连后两边一致（含当前顾客）", 30f);
+            }
         }
 
         private static IEnumerator Dialogue()
@@ -260,9 +425,14 @@ namespace ProbablyStolenTogether.Debugging
             Record("客机准备后还没换日", StoreStation.Instance.dayCounter == day && StoreFlow.ReadyP2, $"P2 准备 = {StoreFlow.ReadyP2}");
             EndOfDayUIManager.Instance.OnEndDayButtonClick();
             Log("主机也准备了，开始换日");
-            yield return Wait(() => StoreStation.Instance != null && StoreStation.Instance.dayCounter == day + 1 && CoopWorld.HostActive, 180f);
+            // 先等主机把新一天的快照发出去（这时客机标记为未就绪），再等客机载入完成
+            yield return Wait(() => StoreStation.Instance != null && StoreStation.Instance.dayCounter == day + 1 && !CoopWorld.RemoteWorldReady, 120f);
+            yield return Wait(() => CoopWorld.HostActive, 180f);
             Record("两人都准备后换日，客机载入新一天", StoreStation.Instance != null && StoreStation.Instance.dayCounter == day + 1 && CoopWorld.HostActive, Report());
             yield return Delay(3f);
+            yield return ClientDo("morning");
+            string hostMorning = MorningInfo(), clientMorning = LastReply?.S2 ?? "(客机没回复)";
+            Record("新的一天两边都显示夜间报告、条数一样", hostMorning == clientMorning && hostMorning.StartsWith("shown"), $"主机 {hostMorning} / 客机 {clientMorning}");
             CloseMorningPanels();
             yield return Converge("新的一天两边一致", 30f);
         }
@@ -403,9 +573,41 @@ namespace ProbablyStolenTogether.Debugging
             return null;
         }
 
+        /// <summary>早上的夜间报告：是否显示（它显示在日历窗口的"夜间报告"页里）、有几条。</summary>
+        private static string MorningInfo()
+        {
+            var m = StartOfDayUIManager.Instance;
+            var cal = AdvCalendarUIManager.Instance;
+            if (m == null || cal == null) return "none";
+            int lines = m.contentGroupObject != null ? m.contentGroupObject.transform.childCount : -1;
+            bool shown = cal.UIPanel != null && cal.UIPanel.activeSelf && cal.nightlyReportSection != null && cal.nightlyReportSection.activeSelf;
+            return $"{(shown ? "shown" : "hidden")} lines={lines}";
+        }
+
+        /// <summary>把指定物品挪到某个固定格子（客机上会被拦成请求）。</summary>
+        private static string MoveItemTo(int uid, byte kind)
+        {
+            var item = CoopWorld.FindItem(uid);
+            if (item == null) return "找不到物品 " + uid;
+            foreach (var (r, inv) in CoopWorld.FixedInventories())
+            {
+                if (r.Kind != kind || !(inv is GameGridInventory g)) continue;
+                var marker = g.TryFindOneValidInventorySlot(item, false);
+                if (marker == null || marker.targetItem != null) return "目标格子放不下";
+                marker.TryAcceptOnce(-1);
+                return "ok";
+            }
+            return "没有这个格子";
+        }
+
         private static void CloseMorningPanels()
         {
-            try { StartOfDayUIManager.Instance?.HideUI(); } catch (Exception e) { Log("关早上面板出错 " + e.Message); }
+            try
+            {
+                var cal = AdvCalendarUIManager.Instance;
+                if (cal != null && cal.UIPanel != null && cal.UIPanel.activeSelf) cal.CloseUI();
+            }
+            catch (Exception e) { Log("关早上面板出错 " + e.Message); }
         }
 
         // ═════════════ 消息 ═════════════
@@ -427,6 +629,25 @@ namespace ProbablyStolenTogether.Debugging
                 switch (cmd)
                 {
                     case "report": break;
+                    case "morning": extra = MorningInfo(); break;
+                    case "negostate": extra = NegoState(); break;
+                    case "bargain":
+                        {
+                            var p = arg.Split(',');
+                            StoreFlow.TestPressBargain((BargainType)int.Parse(p[0]), int.Parse(p[1]));
+                            break;
+                        }
+                    case "nego":
+                        if (arg == "BuyAll") NegociationUIManager.Instance.OnBuyAllClick();
+                        else if (arg == "SellAll") NegociationUIManager.Instance.OnSellAllClick();
+                        else result = "不认识的按钮 " + arg;
+                        break;
+                    case "moveto":
+                        {
+                            var p = arg.Split(',');
+                            result = MoveItemTo(int.Parse(p[0]), CoopWorld.InvBack);
+                            break;
+                        }
                     case "stats": extra = $"{_rxItemData},{_rxInvState}"; _rxItemData = 0; _rxInvState = 0; break;
                     case "dump": StateDump.Write("test_" + arg); break;
                     case "finish": Log("主机说测试结束"); return;

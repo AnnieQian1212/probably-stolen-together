@@ -196,6 +196,8 @@ btn_refuse,Refuse
 vote_close_shop,{0} wants to close the shop
 vote_go_outside,{0} wants to go out
 vote_return,{0} wants to go back to the shop
+# {0} number of queued customers
+vote_close_queue,{0} customers are still waiting outside
 # {0} who  {1} place
 vote_travel,{0} wants to go to {1}
 # {0} partner name

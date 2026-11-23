@@ -229,6 +229,8 @@
 | 33 | 启用官方 mod 时邀请降级（Q1） | 本 mod 就是官方 mod，`ModSteamGuard` 总是开着，降级方案成为唯一方案 | `ModLoader.LoadModDll` 调用 `ModSteamGuard.Install()` |
 | 34 | 日志在 MelonLoader/Latest.log，导出在 UserData，按键在 MelonPreferences | 日志在 `Player.log`，导出在 `ModData\probably_stolen_together\`，设置用游戏的 `ModConfig` | `ModHelper.WriteModDataFileText`、`ModConfig.For` |
 | 35 | （未提）发布 | 补充：创意工坊发布需要游戏开发者验证；新增阶段 9 | `ModTrustList.VerifiedOnlyCapabilities`、`ModLoader.CheckEnableCore` |
+| 47 | 关店：两人都同意才关（第 38 条） | 现在按卷帘门关不了店时（店里有不能送走的顾客等，原版点了没反应）不发起投票；门外还有排队顾客时，原版的"确定关店吗"确认框改成写进投票文字（"门外还有 N 位顾客在排队"），投票通过后直接关店 | `StoreShutterButton.OnClick`/`CloseShutter`/`EndAndClose`、`PlayerStore.CanEndDay`；自动测试发现（2026-11-22） |
+| 48 | 出门：双方同意（第 39 条） | 后仓有东西时原版先弹"确认出门"框：现在由点门的人自己先看到并确认，确认后才发起投票；投票通过后直接弹选背包 | `StoreDoor.Clicked`、`MapUIManager.IsShowingGoOutsideConfirm`/`OnGoOutsideConfirm`；自动测试发现（2026-11-22） |
 | 40 | 换日后同步夜间结果（结算、事件、物品模拟、房租） | 主机跑完原版换日并自动存档后，把新一天的整店快照发给客机，客机重新载入店铺场景；早上的夜间报告两边一样 | `EndOfDayUIManager.OnEndDayButtonClick` → `EndNight` → `SaveGame`；客机载入时 `EmporiumEntry.Start` 显示 `ShowMorningReport` |
 | 41 | 中途加入、重连发完整快照 | 快照 = 主机按 `SaveGame` 的方式编码各格子，再用游戏的 ES3 在内存里序列化 `PlayerStore` 和 `StoreStation`（不读写文件），客机把 `LoadGame` 里读存档文件的两句换成读快照，其余照原版执行。客机用一个假存档槽号，任何存档都会被拦下 | `PlayerStore.LoadGame`（`ES3.LoadInto`）、`PreLoadStore`；`ModScanner` 对 ES3 只在带路径参数时算 files |
 | 42 | 对方拖着的物品跟着光标移动、带对方颜色描边 | v0.1 先在对方光标的名字牌上显示"拿着 xxx"，物品图像跟随以后再做 | 物品图像在 PixelWindow 体系里，不是普通 UGUI，另做需要更多时间 |

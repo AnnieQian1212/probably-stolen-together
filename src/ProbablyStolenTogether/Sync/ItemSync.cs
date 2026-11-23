@@ -35,6 +35,10 @@ namespace ProbablyStolenTogether.Sync
         private static readonly HashSet<int> Requested = new HashSet<int>();
         private static readonly List<int> RequestQueue = new List<int>();
         private static float _nextOrphanCheck, _nextRequestFlush;
+        private static float _lastItemMsgAt;
+
+        /// <summary>客机：物品同步此刻是否"安静"（没有等待删除或移动的物品、没有排队的请求、最近 1.5 秒没收到物品消息）。校验值只在安静时比较才有意义。</summary>
+        internal static bool ClientSettled => Orphans.Count == 0 && PendingInv.Count == 0 && RequestQueue.Count == 0 && Time.unscaledTime - _lastItemMsgAt > 1.5f;
 
         // ───── 双方：手上拿着的物品 ─────
         public static GameItem LocalHeld { get; private set; }
@@ -424,6 +428,7 @@ namespace ProbablyStolenTogether.Sync
         private static void ClientApplyInv(InvStateMsg m)
         {
             if (!CoopSession.IsClient || !CoopWorld.WorldLoaded) return;
+            _lastItemMsgAt = Time.unscaledTime;
             var index = CoopWorld.BuildIndex();
             var inv = CoopWorld.Resolve(m.Inv, index);
             if (inv == null)
@@ -498,6 +503,7 @@ namespace ProbablyStolenTogether.Sync
         private static void ClientApplyItem(ItemDataMsg m)
         {
             if (!CoopSession.IsClient || !CoopWorld.WorldLoaded) return;
+            _lastItemMsgAt = Time.unscaledTime;
             Requested.Remove(m.UniqueId);
             StoreFlow.MarkTabletDirty();
             using (CoopWorld.Apply())

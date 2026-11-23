@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
@@ -183,13 +184,28 @@ namespace ProbablyStolenTogether.Sync
             if (s.storeState == PlayerStore.StoreState.OPEN)
             {
                 // 关店：两人都同意才关。现在按了也关不了（比如店里有不能送走的顾客）就不发起投票，和单人时点了没反应一样
-                if (ShutterWouldClose()) Votes.HostPropose(VoteKind.CloseShop, player, "", "", () => btn.OnClick());
+                if (ShutterWouldClose()) HostProposeClose(player);
             }
             else
             {
                 // 开店：先到先得
                 using (CoopWorld.Apply()) btn.OnClick();
             }
+        }
+
+        /// <summary>
+        /// 主机：发起关店投票。门外还有排队的顾客时，原版会弹"确定关店吗"的确认框（只有主机看得到），
+        /// 这里改成把提醒写进投票里，通过后直接关店，不再弹确认框。
+        /// </summary>
+        internal static void HostProposeClose(int player)
+        {
+            int queued = PlayerStore.Instance?.storeClientManager?.clientStack?.Count ?? 0;
+            string note = queued > 0 ? L.T("vote_close_queue", queued) : "";
+            Votes.HostPropose(VoteKind.CloseShop, player, "", note, () =>
+            {
+                var btn = StoreShutterButton.Instance;
+                if (btn != null && ShutterWouldClose()) btn.EndAndClose();
+            });
         }
 
         /// <summary>和 StoreShutterButton.OnClick 的判断一样：现在点卷帘门会不会真的关店。</summary>
@@ -488,6 +504,23 @@ namespace ProbablyStolenTogether.Sync
             AccessTools.Field(typeof(BargainUIManager), "buyingDiscountPercent"),
         };
         private static readonly System.Reflection.FieldInfo BargainTrackedClientField = AccessTools.Field(typeof(BargainUIManager), "trackedClient");
+
+        /// <summary>本机的议价按钮状态（用过哪些、百分比），用来比较两边是否一致。</summary>
+        internal static string BargainStateText()
+        {
+            var b = BargainUIManager.Instance;
+            if (b == null) return "none";
+            int mask = 0;
+            for (int i = 0; i < BargainFlagFields.Length; i++) if (BargainFlagFields[i] != null && (bool)BargainFlagFields[i].GetValue(b)) mask |= 1 << i;
+            var pct = new StringBuilder();
+            for (int i = 0; i < BargainPercentFields.Length; i++) pct.Append(BargainPercentFields[i] != null ? (int)BargainPercentFields[i].GetValue(b) : -1).Append(',');
+            return $"mask={mask} pct={pct}";
+        }
+
+#if COOP_DEV
+        /// <summary>自动测试：和点议价按钮一样（客机上会被拦成请求）。</summary>
+        internal static void TestPressBargain(BargainType type, int percent) => BargainButtonMethod.Invoke(BargainUIManager.Instance, new object[] { type, percent });
+#endif
 
         internal static void BroadcastBargainState()
         {

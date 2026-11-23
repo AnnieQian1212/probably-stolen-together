@@ -27,7 +27,7 @@ namespace ProbablyStolenTogether.Sync
             // 现在关不了店时让原方法照常执行（它自己什么也不做），不发起投票
             if (Gate.Host() && StoreFlow.ShutterWouldClose())
             {
-                Votes.HostPropose(VoteKind.CloseShop, 1, "", "", () => StoreShutterButton.Instance.OnClick());
+                StoreFlow.HostProposeClose(1);
                 return false;
             }
             return true;

@@ -46,6 +46,8 @@ namespace ProbablyStolenTogether.Debugging
         private static void ClientCompare(ChecksumMsg host)
         {
             if (!CoopWorld.ClientActive) return;
+            // 物品还在同步途中（例如刚关店、主机刚清掉一批东西）时比较没有意义，跳过这一次，不计入"连续不一致"
+            if (!ItemSync.ClientSettled) return;
             var mine = Compute();
             bool money = mine.Money == host.Money, phase = mine.Phase == host.Phase, items = mine.Items == host.Items, customer = mine.Customer == host.Customer;
             if (money && phase && items && customer) { _streak = 0; return; }

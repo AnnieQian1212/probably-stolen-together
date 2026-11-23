@@ -196,6 +196,8 @@ btn_refuse,拒绝
 vote_close_shop,{0} 想关店
 vote_go_outside,{0} 想出门
 vote_return,{0} 想回店里
+# {0} 排队的顾客数
+vote_close_queue,门外还有 {0} 位顾客在排队
 # {0} 发起的人  {1} 地点
 vote_travel,{0} 想去 {1}
 # {0} 对方名字

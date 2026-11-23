@@ -161,7 +161,7 @@ namespace ProbablyStolenTogether.Sync
         {
             switch (kind)
             {
-                case VoteKind.CloseShop: return L.T("vote_close_shop", who);
+                case VoteKind.CloseShop: return string.IsNullOrEmpty(label) ? L.T("vote_close_shop", who) : L.T("vote_close_shop", who) + "\n" + label;
                 case VoteKind.GoOutside: return L.T("vote_go_outside", who);
                 case VoteKind.Travel: return L.T("vote_travel", who, label);
                 case VoteKind.ReturnToStore: return L.T("vote_return", who);
