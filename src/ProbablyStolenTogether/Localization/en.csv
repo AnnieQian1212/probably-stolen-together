@@ -71,6 +71,8 @@ toast_already_in_session,"You're already in a co-op game. Disconnect first."
 status_header,Co-op status
 status_not_connected,Not connected
 status_local_ips,This PC's addresses (give one to P2):
+# {0} your number  {1} Host or Client
+status_me,You: P{0} ({1})
 # {0} partner number  {1} partner name  {2} partner's screen  {3} ping ms
 status_partner,"Partner: P{0} {1}, in {2}, {3} ms"
 status_client_note,"Connected. Your actions run on the host, and your own saves are never written while connected."
@@ -161,15 +163,15 @@ place_shooting,shooting mode
 place_magnifying,magnifier view
 place_end_of_day,the end-of-day tablet
 
-# ── Top-left status bar ──
-hud_hosting,Co-op · Host · waiting for P2
-hud_connecting,Co-op · connecting…
+# ── Top-left status bar (hidden while connected, shown only in these cases) ──
+hud_hosting,Waiting for P2 to join…
+hud_connecting,Connecting…
+# shown when ping stays over 200 ms for 6 seconds. {0} ping ms
+hud_lag,Laggy connection: {0} ms
+# connection failed, rejected, etc. {0} status text
+hud_other,{0}
 hud_role_host,Host
 hud_role_client,Client
-# {0} your number  {1} your role  {2} partner number and name  {3} ping ms
-hud_connected,Co-op · {0} {1} · {2} · {3} ms
-# {0} status text
-hud_other,Co-op · {0}
 
 # ── Top-right: partner is elsewhere ──
 # {0} partner number and name  {1} partner's screen
@@ -236,8 +238,6 @@ toast_nego_click,{0}: {1}
 # {0} who
 toast_nego_owned,{0} is handling this deal
 toast_nego_owned_short,This deal isn't yours
-# {0} who
-hud_nego_owner,Deal: {0}
 nego_sell,Sell
 nego_buy,Buy
 nego_wholesale,Accept wholesale

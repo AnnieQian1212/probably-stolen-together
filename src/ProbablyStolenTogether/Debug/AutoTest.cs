@@ -99,6 +99,18 @@ namespace ProbablyStolenTogether.Debugging
             if (!CoopWorld.HostActive) { yield return Finish(); yield break; }
             yield return Converge("加入后两边状态一致", 30f);
 
+            // 左上角状态条连上后平时不显示（同一台机器上延迟很低）
+            yield return ClientDo("hud");
+            string hudHost = UI.Overlay.ShownStatus, hudClient = LastReply?.S2 ?? "(客机没回复)";
+            Record("连上后左上角不显示联机状态", hudHost == "(无)" && hudClient == "(无)", $"主机 {hudHost} / 客机 {hudClient}");
+            // 两边各打开 F7 面板几秒（开窗口测试时可以直接看到"你：P1（主机）"那一行）
+            UI.CoopPanel.Open();
+            yield return ClientDo("panel", "open");
+            Record("两边都能打开联机面板", UI.CoopPanel.IsOpen && LastReply?.S2 == "open", $"主机 {UI.CoopPanel.IsOpen} / 客机 {LastReply?.S2}");
+            yield return Delay(6f);
+            UI.CoopPanel.Close();
+            yield return ClientDo("panel", "close");
+
             if (Only != "")
             {
                 // 只跑指定的几段（逗号分隔，按顺序）：trade, reconnect, confront, shotgun
@@ -878,6 +890,11 @@ namespace ProbablyStolenTogether.Debugging
                     case "nightlogs": extra = MorningInfo(); break;
                     case "negostate": extra = NegoState(); break;
                     case "gunstate": extra = GunState(); break;
+                    case "hud": extra = UI.Overlay.ShownStatus; break;
+                    case "panel":
+                        if (arg == "open") UI.CoopPanel.Open(); else UI.CoopPanel.Close();
+                        extra = UI.CoopPanel.IsOpen ? "open" : "closed";
+                        break;
                     case "gun":
                         {
                             var ui = StoreUIManager.Instance;

@@ -71,6 +71,8 @@ toast_already_in_session,你已经在联机了，先断开再加入别的房间�
 status_header,联机状态
 status_not_connected,未联机
 status_local_ips,本机地址（把其中一个告诉 P2）：
+# {0} 自己的编号  {1} 主机或客机
+status_me,你：P{0}（{1}）
 # {0} 对方编号  {1} 对方名字  {2} 对方所在画面  {3} 延迟毫秒
 status_partner,对方：P{0} {1}，在{2}，延迟 {3} ms
 status_client_note,联机中。你的操作会交给主机执行，联机期间不会写入你的存档。
@@ -161,15 +163,15 @@ place_shooting,射击模式
 place_magnifying,放大镜看顾客
 place_end_of_day,结算平板
 
-# ── 左上角状态条 ──
-hud_hosting,联机 · 主机 · 等待 P2 加入
-hud_connecting,联机 · 连接中…
+# ── 左上角状态条（连上后平时不显示，只在下面这些情况出现）──
+hud_hosting,等待 P2 加入…
+hud_connecting,正在连接…
+# 延迟连续 6 秒超过 200ms 时显示。{0} 延迟毫秒
+hud_lag,网络卡：延迟 {0}ms
+# 连接失败、被拒绝等。{0} 状态说明
+hud_other,{0}
 hud_role_host,主机
 hud_role_client,客机
-# {0} 自己的编号  {1} 自己的角色  {2} 对方编号和名字  {3} 延迟毫秒
-hud_connected,联机 · {0} {1} · {2} · {3} ms
-# {0} 状态说明
-hud_other,联机 · {0}
 
 # ── 右上角：对方不在同一画面 ──
 # {0} 对方编号和名字  {1} 对方所在画面
@@ -236,8 +238,6 @@ toast_nego_click,{0}：{1}
 # {0} 谁
 toast_nego_owned,这一轮由 {0} 议价
 toast_nego_owned_short,这一轮不归你
-# {0} 谁
-hud_nego_owner,议价：{0}
 nego_sell,出售
 nego_buy,购买
 nego_wholesale,接受批发

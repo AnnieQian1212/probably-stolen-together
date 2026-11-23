@@ -62,6 +62,23 @@ namespace ProbablyStolenTogether.Net
         public static int LocalPlayerNumber => IsClient ? 2 : 1;
         public static int PingMs { get; private set; } = -1;
 
+        // 延迟提示：超过 200ms 开始计时，连续高 6 秒才算网络卡，降到 150ms 以下才解除。
+        // 一方载入画面时主线程会卡十几秒，积压的 Ping 会一起回来、算出几秒的延迟，
+        // 但紧接着下一次就恢复正常，不会连续 6 秒，所以不会误报。
+        private const int LagHighMs = 200, LagLowMs = 150;
+        private const float LagSustainSeconds = 6f;
+        private static float _lagSince = -1f;
+
+        /// <summary>网络延迟持续偏高（左上角提示用）。</summary>
+        public static bool Laggy => IsConnected && _lagSince >= 0f && Time.unscaledTime - _lagSince >= LagSustainSeconds;
+
+        private static void OnPingSample(int ms)
+        {
+            PingMs = ms;
+            if (ms > LagHighMs) { if (_lagSince < 0f) _lagSince = Time.unscaledTime; }
+            else if (ms < LagLowMs) _lagSince = -1f;
+        }
+
         /// <summary>握手完成（双方）。</summary>
         public static event Action Connected;
         /// <summary>对方断开（双方），参数是原因。</summary>
@@ -235,6 +252,7 @@ namespace ProbablyStolenTogether.Net
             Remote = null;
             PendingPeers.Clear();
             PingMs = -1;
+            _lagSince = -1f;
             if (t != null)
             {
                 t.PeerConnected -= OnPeerConnected;
@@ -313,7 +331,7 @@ namespace ProbablyStolenTogether.Net
                 _nextPing = now + 2f;
                 Send(new PingMsg { SentAt = Time.realtimeSinceStartupAsDouble }, Delivery.Unreliable);
                 int transportPing = Transport.GetPing(Remote.PeerId);
-                if (transportPing >= 0) PingMs = transportPing;
+                if (transportPing >= 0) OnPingSample(transportPing);
             }
         }
 
@@ -404,7 +422,7 @@ namespace ProbablyStolenTogether.Net
                 case MsgType.Welcome: if (IsClient) HandleWelcome(peerId, (WelcomeMsg)msg); return;
                 case MsgType.Reject: if (IsClient) HandleReject((RejectMsg)msg); return;
                 case MsgType.Ping: SendTo(peerId, new PongMsg { SentAt = ((PingMsg)msg).SentAt }, Delivery.Unreliable); return;
-                case MsgType.Pong: PingMs = (int)((Time.realtimeSinceStartupAsDouble - ((PongMsg)msg).SentAt) * 1000); return;
+                case MsgType.Pong: OnPingSample((int)((Time.realtimeSinceStartupAsDouble - ((PongMsg)msg).SentAt) * 1000)); return;
             }
 
             // 握手完成之前不处理其他消息

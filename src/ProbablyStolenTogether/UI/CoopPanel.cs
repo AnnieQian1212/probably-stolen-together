@@ -291,6 +291,10 @@ namespace ProbablyStolenTogether.UI
 
             _shownPartner = PartnerText();
             b.AddSpace(6f);
+            // 自己是谁（连上后左上角不再常驻显示，这里补上）；连接状态一变整页会重建，所以不用每帧刷新
+            if (CoopSession.IsConnected)
+                b.AddLabel(L.T("status_me", CoopSession.LocalPlayerNumber,
+                    CoopSession.IsHost ? L.T("hud_role_host") : L.T("hud_role_client")));
             b.AddLabel(_shownPartner, "partner");
 
             if (CoopSession.IsConnected && CoopSession.IsClient)

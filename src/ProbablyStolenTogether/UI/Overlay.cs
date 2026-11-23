@@ -7,7 +7,8 @@ using UnityEngine.UI;
 namespace ProbablyStolenTogether.UI
 {
     /// <summary>
-    /// 画在最上层的联机提示（UGUI + 游戏自己的字体和配色）：对方光标和名字牌、"P2 在 xxx"提示、左上角状态条。
+    /// 画在最上层的联机提示（UGUI + 游戏自己的字体和配色）：对方光标和名字牌、"P2 在 xxx"提示、
+    /// 左上角状态条（只在连接中、出问题、延迟高时出现）。
     /// 不挂 GraphicRaycaster，所有图形 raycastTarget = false，不会挡住鼠标。
     /// 坐标统一按 1920×1080 参考分辨率（CanvasScaler 按高度缩放）。LetterboxManager 有黑边时会把画布改成 Camera 模式，
     /// 所以光标位置用 ScreenPointToLocalPointInRectangle 换算，两种模式都对。
@@ -65,14 +66,21 @@ namespace ProbablyStolenTogether.UI
             _toast.Rect.gameObject.SetActive(toast);
             if (toast && _toast.Text.text != _toastText) _toast.Text.text = _toastText;
 
-            _status.Rect.gameObject.SetActive(session && !CoopPanel.IsOpen);
-            if (session) UpdateStatus();
+            string status = session ? StatusText() : null;
+            bool showStatus = status != null && !CoopPanel.IsOpen;
+            _status.Rect.gameObject.SetActive(showStatus);
+            if (showStatus && _status.Text.text != status) _status.Text.text = status;
 
             bool connected = CoopSession.IsConnected;
             bool same = connected && Presence.SameScreenAsRemote();
             UpdateCursor(connected && same);
             UpdateCorner(connected, same);
         }
+
+#if COOP_DEV
+        /// <summary>自动测试用：左上角状态条现在显示的文字；没显示时是 "(无)"，界面还没建出来时是 "(未建)"。</summary>
+        public static string ShownStatus => _status == null ? "(未建)" : _status.Rect.gameObject.activeSelf ? _status.Text.text : "(无)";
+#endif
 
         public static void Destroy()
         {
@@ -82,28 +90,22 @@ namespace ProbablyStolenTogether.UI
 
         // ───────────── 各部分 ─────────────
 
-        private static void UpdateStatus()
+        /// <summary>
+        /// 左上角状态条：连上后平时不显示（自己和对方是谁、延迟都在 F7 面板里），
+        /// 只在等待加入、连接中、连接失败、延迟持续偏高（见 CoopSession.Laggy）的时候出现。返回 null 表示不显示。
+        /// </summary>
+        private static string StatusText()
         {
-            if (!_status.Rect.gameObject.activeSelf) return;
-            string text;
             switch (CoopSession.State)
             {
-                case SessionState.Hosting: text = L.T("hud_hosting"); break;
-                case SessionState.Connecting: text = L.T("hud_connecting"); break;
+                case SessionState.Hosting: return L.T("hud_hosting");
+                case SessionState.Connecting: return L.T("hud_connecting");
                 case SessionState.Connected:
-                    var r = CoopSession.Remote;
-                    string me = CoopSession.IsHost ? L.T("hud_role_host") : L.T("hud_role_client");
-                    text = L.T("hud_connected",
-                        $"<color=#{Hex(CoopSession.LocalColor)}>P{CoopSession.LocalPlayerNumber}</color>",
-                        me,
-                        $"<color=#{Hex(r.Color)}>P{r.PlayerNumber} {Escape(r.Name)}</color>",
-                        CoopSession.PingMs);
-                    int owner = Sync.StoreFlow.NegotiationOwner;
-                    if (owner != 0) text += " · " + L.T("hud_nego_owner", $"P{owner}");
-                    break;
-                default: text = L.T("hud_other", CoopSession.StatusDetail); break;
+                    return CoopSession.Laggy ? L.T("hud_lag", CoopSession.PingMs) : null;
+                default:
+                    string detail = CoopSession.StatusDetail;
+                    return string.IsNullOrEmpty(detail) ? null : L.T("hud_other", Escape(detail));
             }
-            if (_status.Text.text != text) _status.Text.text = text;
         }
 
         private static void UpdateCursor(bool visible)
