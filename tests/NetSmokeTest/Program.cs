@@ -139,8 +139,11 @@ namespace NetSmokeTest
 
             var day = RoundTrip(new DayFlowMsg { Op = DayFlowOp.BackpackChoose, Options = new List<string> { "0", "55" }, OptionLabels = new List<string> { "不带背包", "军用背包" } });
             Check(day.Op == DayFlowOp.BackpackChoose && day.Options[1] == "55" && day.OptionLabels[1] == "军用背包", "DayFlow 选项列表");
+            var eod = RoundTrip(new DayFlowMsg { Op = DayFlowOp.EndOfDayOpen, Options = new List<string> { "CLEANING" }, OptionLabels = new List<string> { "INSURANCE|627|0|1", "CLEANING|22|0|1", "SMUGGLER|500|0|1" } });
+            Check(eod.Options.Count == 1 && eod.OptionLabels.Count == 3 && eod.OptionLabels[2] == "SMUGGLER|500|0|1", "DayFlow 两个列表长度不同也能完整传过去");
 
-            RoundTrip(new StoreStateMsg { Phase = 1, Day = 44, Cash = -20, FoodStamps = 3, VisitsLeft = 1, Outside = true, LocationId = "commissary" });
+            var st = RoundTrip(new StoreStateMsg { Phase = 1, Day = 44, Cash = -20, FoodStamps = 3, VisitsLeft = 1, Outside = true, LocationId = "commissary", Queue = 16 });
+            Check(st.Cash == -20 && st.LocationId == "commissary" && st.Queue == 16, "StoreState 含门外排队人数");
             RoundTrip(new VoteMsg { VoteId = 1, Kind = VoteKind.Travel, Proposer = 2, Arg = "dr_jackson", Label = "Jackson 医生" });
             RoundTrip(new EventMsg { Kind = EventKind.BargainState, A = 0x3FF, B = 0x19324B64 });
             RoundTrip(new ChecksumMsg { Seq = 1, Money = 1, Phase = 2, Items = 3, Customer = 4 });

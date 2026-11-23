@@ -16,9 +16,10 @@ namespace ProbablyStolenTogether.Net
     public sealed class SteamP2PTransport : ITransport
     {
         private const int Channel = 0;
-        private const float TimeoutSeconds = 15f;
+        // 对方读大存档、载入场景时会十几秒收不到任何消息，不能当成掉线
+        private const float TimeoutSeconds = 30f;
         private const float HelloRetrySeconds = 1f;
-        private const float ConnectTimeoutSeconds = 20f;
+        private const float ConnectTimeoutSeconds = 45f;
         public const int MaxReliablePayload = 1000 * 1024;
 
         private enum PacketKind : byte { Hello = 1, HelloAck = 2, Data = 3, Bye = 4 }

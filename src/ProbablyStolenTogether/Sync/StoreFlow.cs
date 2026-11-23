@@ -67,12 +67,16 @@ namespace ProbablyStolenTogether.Sync
                 VisitsLeft = s.visitLeftTonight,
                 Outside = map != null && map.IsOutside,
                 LocationId = map != null && map.Current != null ? map.Current.Id : "",
+                Queue = s.storeClientManager?.clientStack?.Count ?? 0,
             };
         }
 
         private static bool Same(StoreStateMsg a, StoreStateMsg b) =>
             a != null && b != null && a.Phase == b.Phase && a.Day == b.Day && a.Cash == b.Cash && a.FoodStamps == b.FoodStamps
-            && a.VisitsLeft == b.VisitsLeft && a.Outside == b.Outside && a.LocationId == b.LocationId;
+            && a.VisitsLeft == b.VisitsLeft && a.Outside == b.Outside && a.LocationId == b.LocationId && a.Queue == b.Queue;
+
+        /// <summary>客机：主机门外排队的顾客数。</summary>
+        public static int RemoteQueue { get; private set; }
 
         private static void HostBroadcastState()
         {
@@ -105,6 +109,7 @@ namespace ProbablyStolenTogether.Sync
                     s.playerCash = m.Cash;
                     if (s.commissaryData != null) s.commissaryData.redeemedCredit = m.FoodStamps;
                     s.visitLeftTonight = m.VisitsLeft;
+                    RemoteQueue = m.Queue;
                 }
             }
             catch (Exception e) { CoopLog.Warn("应用店铺状态出错: " + e.Message); }
@@ -603,10 +608,43 @@ namespace ProbablyStolenTogether.Sync
             try
             {
                 foreach (var s in PlayerStore.Instance.storeService)
-                    if (s != null && s.isUsing) msg.Options.Add(s.id);
+                {
+                    if (s == null) continue;
+                    if (s.isUsing) msg.Options.Add(s.id);
+                    // 价格、冷却、是否解锁：有的价格（例如保险）是白天在主机上算的，客机自己算不出一样的数
+                    msg.OptionLabels.Add($"{s.id}|{s.cost}|{s.currentCooldown}|{(s.unlocked ? 1 : 0)}");
+                }
             }
             catch { }
             return msg;
+        }
+
+        /// <summary>客机：用主机发来的服务价格、冷却、解锁状态覆盖本地的。</summary>
+        private static void ApplyServiceDetails(List<string> details)
+        {
+            var list = PlayerStore.Instance?.storeService;
+            if (list == null || details == null) return;
+            foreach (var d in details)
+            {
+                var p = d.Split('|');
+                if (p.Length < 4) continue;
+                var svc = list.FirstOrDefault(s => s != null && s.id == p[0]);
+                if (svc == null) continue;
+                if (int.TryParse(p[1], out int cost)) svc.cost = cost;
+                if (int.TryParse(p[2], out int cd)) svc.currentCooldown = cd;
+                svc.unlocked = p[3] == "1";
+            }
+        }
+
+        /// <summary>本机的服务列表（id、价格、冷却、是否勾选），自动测试用来比较两边。</summary>
+        internal static string ServicesText()
+        {
+            try
+            {
+                return string.Join(" ", PlayerStore.Instance.storeService.Where(s => s != null && s.unlocked)
+                    .Select(s => $"{s.id}:{s.cost}/{s.currentCooldown}/{(s.isUsing ? 1 : 0)}"));
+            }
+            catch (Exception e) { return "出错 " + e.Message; }
         }
 
         /// <summary>主机：某一方点了"结束这一天"（准备/取消准备）。两人都准备好就执行原版换日。</summary>
@@ -666,10 +704,12 @@ namespace ProbablyStolenTogether.Sync
                     switch (m.Op)
                     {
                         case DayFlowOp.EndOfDayOpen:
+                            ApplyServiceDetails(m.OptionLabels);
                             ApplyServices(m.Options);
                             EndOfDayUIManager.Instance?.OpenUI();
                             break;
                         case DayFlowOp.ReadyState:
+                            ApplyServiceDetails(m.OptionLabels);
                             ApplyServices(m.Options);
                             if (EndOfDayUIManager.Instance != null && EndOfDayUIManager.Instance.IsOpen) EndOfDayUIManager.Instance.InitUI();
                             break;

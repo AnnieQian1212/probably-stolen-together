@@ -74,6 +74,8 @@ namespace ProbablyStolenTogether.Net
         private static readonly Dictionary<int, float> PendingPeers = new Dictionary<int, float>();
         private static readonly List<int> PeersToDrop = new List<int>();
         private static float _nextPing;
+        // 主机读大存档时主线程会卡十几秒，客机的握手要等得够久
+        private const float HandshakeTimeoutSeconds = 45f;
         private static bool _prevRunInBackground;
 
         public static void On(MsgType type, Action<IMessage> handler)
@@ -297,10 +299,10 @@ namespace ProbablyStolenTogether.Net
             {
                 PeersToDrop.Clear();
                 foreach (var kv in PendingPeers)
-                    if (now - kv.Value > 10f) PeersToDrop.Add(kv.Key);
+                    if (now - kv.Value > HandshakeTimeoutSeconds) PeersToDrop.Add(kv.Key);
                 foreach (int peer in PeersToDrop)
                 {
-                    CoopLog.Warn($"peer {peer} 10 秒内没有完成握手，断开");
+                    CoopLog.Warn($"peer {peer} {HandshakeTimeoutSeconds} 秒内没有完成握手，断开");
                     PendingPeers.Remove(peer);
                     Transport.DisconnectPeer(peer);
                 }

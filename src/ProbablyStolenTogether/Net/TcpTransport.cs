@@ -15,7 +15,10 @@ namespace ProbablyStolenTogether.Net
     public sealed class TcpTransport : ITransport
     {
         private const int MaxFrame = 8 * 1024 * 1024;
+        // TCP 连接本身连不上（地址错、防火墙）10 秒就报错；
+        // 连上以后等对方回握手要给足时间：对方正在读档或载入场景时主线程会卡住十几秒
         private const double ConnectTimeoutSeconds = 10;
+        private const double HandshakeTimeoutSeconds = 45;
 
         private sealed class Conn
         {
@@ -156,7 +159,7 @@ namespace ProbablyStolenTogether.Net
                     else if (Now - c.StartedAt > ConnectTimeoutSeconds) return "Timeout";
                     else return null;
                 }
-                if (!c.MagicReceived && Now - c.StartedAt > ConnectTimeoutSeconds) return "HandshakeTimeout";
+                if (!c.MagicReceived && Now - c.StartedAt > HandshakeTimeoutSeconds) return "HandshakeTimeout";
 
                 string flushErr = Flush(c);
                 if (flushErr != null) return flushErr;

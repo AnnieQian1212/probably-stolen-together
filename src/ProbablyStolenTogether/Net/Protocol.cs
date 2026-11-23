@@ -10,7 +10,7 @@ namespace ProbablyStolenTogether.Net
     /// </summary>
     public static class Protocol
     {
-        public const int Version = 2;
+        public const int Version = 3;
 
         /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
         public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
@@ -388,9 +388,10 @@ namespace ProbablyStolenTogether.Net
         public int VisitsLeft;
         public bool Outside;        // 主机在外面
         public string LocationId = "";
+        public int Queue;           // 门外排队的顾客数（客机没有自己的队列，柜台上的计数器要显示主机的）
 
-        public void Write(NetWriter w) { w.Put(Phase); w.Put(Day); w.Put(Cash); w.Put(FoodStamps); w.Put(VisitsLeft); w.Put(Outside); w.Put(LocationId); }
-        public void Read(NetReader r) { Phase = r.GetByte(); Day = r.GetInt(); Cash = r.GetInt(); FoodStamps = r.GetInt(); VisitsLeft = r.GetInt(); Outside = r.GetBool(); LocationId = r.GetString(); }
+        public void Write(NetWriter w) { w.Put(Phase); w.Put(Day); w.Put(Cash); w.Put(FoodStamps); w.Put(VisitsLeft); w.Put(Outside); w.Put(LocationId); w.Put(Queue); }
+        public void Read(NetReader r) { Phase = r.GetByte(); Day = r.GetInt(); Cash = r.GetInt(); FoodStamps = r.GetInt(); VisitsLeft = r.GetInt(); Outside = r.GetBool(); LocationId = r.GetString(); Queue = r.GetInt(); }
     }
 
     /// <summary>格子引用：固定的格子用 Kind 区分；容器物品里的格子用 Kind = Container + 容器物品的 uniqueId。</summary>
@@ -708,16 +709,22 @@ namespace ProbablyStolenTogether.Net
         public void Write(NetWriter w)
         {
             w.Put((byte)Op); w.Put(ReadyP1); w.Put(ReadyP2); w.Put(A); w.Put(S ?? "");
+            // 两个列表各自写长度（结算平板用 Options 放勾选的服务、OptionLabels 放全部服务的详情，长度不一样）
             w.Put((ushort)Options.Count);
-            for (int i = 0; i < Options.Count; i++) { w.Put(Options[i] ?? ""); w.Put(i < OptionLabels.Count ? OptionLabels[i] ?? "" : ""); }
+            foreach (var o in Options) w.Put(o ?? "");
+            w.Put((ushort)OptionLabels.Count);
+            foreach (var l in OptionLabels) w.Put(l ?? "");
         }
 
         public void Read(NetReader r)
         {
             Op = (DayFlowOp)r.GetByte(); ReadyP1 = r.GetBool(); ReadyP2 = r.GetBool(); A = r.GetInt(); S = r.GetString();
             int n = r.GetUShort();
-            Options = new List<string>(n); OptionLabels = new List<string>(n);
-            for (int i = 0; i < n; i++) { Options.Add(r.GetString()); OptionLabels.Add(r.GetString()); }
+            Options = new List<string>(n);
+            for (int i = 0; i < n; i++) Options.Add(r.GetString());
+            int m = r.GetUShort();
+            OptionLabels = new List<string>(m);
+            for (int i = 0; i < m; i++) OptionLabels.Add(r.GetString());
         }
     }
 

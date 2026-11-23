@@ -362,12 +362,14 @@ namespace ProbablyStolenTogether.Debugging
             {
                 yield return Delay(3f);
                 yield return Converge("营业中重连后两边一致（含当前顾客）", 30f);
+                yield return ClientDo("morning");
+                Record("营业中重连后客机没有弹出夜间报告", (LastReply?.S2 ?? "").StartsWith("hidden"), LastReply?.S2 ?? "(客机没回复)");
             }
         }
 
         private static IEnumerator Dialogue()
         {
-            int advances = 0, choices = 0;
+            int advances = 0, choices = 0, bubbleMismatch = 0, bubbleShown = 0;
             for (int i = 0; i < 12; i++)
             {
                 var d = DialogUIManager.Instance;
@@ -383,9 +385,15 @@ namespace ProbablyStolenTogether.Debugging
                     advances++;
                 }
                 yield return Delay(1.5f);
+                yield return ClientDo("bubble");
+                string hb = BubbleInfo(), cb = LastReply?.S2 ?? "(客机没回复)";
+                if (hb != cb) bubbleMismatch++;
+                if (bubbleShown < 3 || hb != cb) Log($"  对话气泡 主机 [{hb}] / 客机 [{cb}]");
+                bubbleShown++;
                 if (i % 4 == 3) yield return Converge($"对话第 {i + 1} 步两边一致", 10f);
             }
             Record("客机推进对话、选选项", true, $"推进 {advances} 次，选项 {choices} 次");
+            Record("对话气泡里的文字两边一样", bubbleMismatch == 0, $"比较 {bubbleShown} 次，不一样 {bubbleMismatch} 次");
         }
 
         private static IEnumerator GoOutside()
@@ -419,6 +427,10 @@ namespace ProbablyStolenTogether.Debugging
             yield return Wait(() => EndOfDayUIManager.Instance != null && EndOfDayUIManager.Instance.IsOpen, 10f);
             Record("客机点床铺，结算平板打开", EndOfDayUIManager.Instance != null && EndOfDayUIManager.Instance.IsOpen, "");
             if (EndOfDayUIManager.Instance == null || !EndOfDayUIManager.Instance.IsOpen) yield break;
+            yield return Delay(2f);
+            yield return ClientDo("services");
+            string hs = StoreFlow.ServicesText(), cs = LastReply?.S2 ?? "(客机没回复)";
+            Record("结算平板上的服务（价格、冷却、勾选）两边一样", hs == cs, hs == cs ? hs : $"\n      主机 {hs}\n      客机 {cs}");
 
             yield return ClientDo("endday");
             yield return Delay(2f);
@@ -527,7 +539,8 @@ namespace ProbablyStolenTogether.Debugging
                 var map = MapUIManager.Instance;
                 string loc = map != null && map.IsOutside ? map.Current.Id : MapOpen() ? "map" : "store";
                 int stamps = s.commissaryData != null ? s.commissaryData.redeemedCredit : 0;
-                return $"cash={s.playerCash} stamps={stamps} day={st.dayCounter} state={s.storeState} loc={loc} items={n} hash={ItemSync.WorldItemsHash():x8} cust={(cur != null ? cur.identifier : "-")}";
+                int queue = CoopSession.IsClient ? StoreFlow.RemoteQueue : (s.storeClientManager?.clientStack?.Count ?? 0);
+                return $"cash={s.playerCash} stamps={stamps} day={st.dayCounter} state={s.storeState} loc={loc} items={n} hash={ItemSync.WorldItemsHash():x8} cust={(cur != null ? cur.identifier : "-")} queue={queue}";
             }
             catch (Exception e) { return "（读状态出错 " + e.Message + "）"; }
         }
@@ -571,6 +584,22 @@ namespace ProbablyStolenTogether.Debugging
                 }
             }
             return null;
+        }
+
+        /// <summary>当前显示的对话气泡（顾客 / 玩家 / 安全官）和里面的文字。</summary>
+        private static string BubbleInfo()
+        {
+            var d = DialogUIManager.Instance;
+            if (d == null) return "none";
+            var parts = new List<string>();
+            void Add(string who, TextBubble b)
+            {
+                if (b != null && b.gameObject.activeSelf && b.textfield != null) parts.Add(who + ":" + b.textfield.text);
+            }
+            Add("client", d.clientBubble);
+            Add("player", d.playerBubble);
+            Add("sec", d.secBubble);
+            return parts.Count == 0 ? "（没有气泡）" : string.Join(" | ", parts);
         }
 
         /// <summary>早上的夜间报告：是否显示（它显示在日历窗口的"夜间报告"页里）、有几条。</summary>
@@ -630,6 +659,9 @@ namespace ProbablyStolenTogether.Debugging
                 {
                     case "report": break;
                     case "morning": extra = MorningInfo(); break;
+                    case "bubble": extra = BubbleInfo(); break;
+                    case "services": extra = StoreFlow.ServicesText(); break;
+                    case "nightlogs": extra = MorningInfo(); break;
                     case "negostate": extra = NegoState(); break;
                     case "bargain":
                         {

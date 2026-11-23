@@ -66,6 +66,30 @@ namespace ProbablyStolenTogether.Sync
         private static bool Prefix() => !Gate.Client() || CoopWorld.BlockUnsupported("Confront");
     }
 
+    // 柜台上"门外排队人数"的计数器：客机没有自己的顾客队列，显示主机的
+    [HarmonyPatch(typeof(StoreClientCounter), "Update")]
+    internal static class Flow_QueueCounter
+    {
+        private static void Postfix(StoreClientCounter __instance)
+        {
+            if (!CoopWorld.ClientActive || __instance.clientCounterTMP == null) return;
+            if (PlayerStore.Instance.storeState == PlayerStore.StoreState.OPEN)
+                __instance.clientCounterTMP.text = StoreFlow.RemoteQueue.ToString();
+        }
+    }
+
+    [HarmonyPatch(typeof(StoreClientCounter), nameof(StoreClientCounter.GetTooltip))]
+    internal static class Flow_QueueCounterTooltip
+    {
+        private static bool Prefix(ref string __result)
+        {
+            if (!CoopWorld.ClientActive) return true;
+            __result = new UnityEngine.Localization.LocalizedString("UI", "inte_client_counter")
+                .GetLocalizedString(new System.Collections.Generic.Dictionary<string, object> { { "count", StoreFlow.RemoteQueue } });
+            return false;
+        }
+    }
+
     // ───────────── 顾客 ─────────────
 
     [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.TryCallNextClient))]
@@ -111,13 +135,24 @@ namespace ProbablyStolenTogether.Sync
 
     // ───────────── 对话 ─────────────
 
-    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.StartDialogue))]
-    internal static class Flow_StartDialogue
+    // 主机每显示一句（顾客、安全官、玩家自己）就发给客机。
+    // 不能只在 StartDialogue 里发：一段对话从第二句开始是 ContinueConversation 直接调用这几个显示方法的。
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.DisplayClientText))]
+    internal static class Flow_DisplayClientText
     {
-        private static void Postfix(Dialogue dialogue, bool __result)
-        {
-            if (__result && CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendLine(dialogue);
-        }
+        private static void Postfix(Dialogue dialogue) { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendLine(dialogue); }
+    }
+
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.DisplaySecText))]
+    internal static class Flow_DisplaySecText
+    {
+        private static void Postfix(Dialogue dialogue) { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendLine(dialogue); }
+    }
+
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.DisplayerPlayerText))]
+    internal static class Flow_DisplayPlayerText
+    {
+        private static void Postfix(Dialogue dialogue) { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendLine(dialogue); }
     }
 
     [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.OnAdvancePressed))]
@@ -162,6 +197,10 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.EndConversation))]
     internal static class Flow_EndConversation
     {
+        // 客机收到的每一句都是单独的一句（没有"下一句"），游戏打完字就会以为对话结束、把气泡收掉。
+        // 客机上对话什么时候结束只听主机的（主机发 End 时在 Apply 里执行，不会被拦）
+        private static bool Prefix() => !Gate.Client();
+
         private static void Postfix()
         {
             if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendDialogueOp(DialogueOp.End);
@@ -172,22 +211,26 @@ namespace ProbablyStolenTogether.Sync
 
     internal static class NegoGate
     {
+        // Harmony 的 Postfix 在 Prefix 拦下原方法后也会执行：记下这次是否真的放行，被拦下时不播报"P1 点了…"
+        internal static bool LastAllowed;
+
         /// <summary>交易平板按钮的公共处理。返回 false = 拦下原方法。</summary>
         public static bool Before(StoreFlow.NegotiationButton button, int arg = 0)
         {
+            LastAllowed = false;
             if (Gate.Client())
             {
                 if (!StoreFlow.CheckNegotiationOwner(2)) return false;
                 CoopWorld.SendRequest(RequestKind.Negotiation, a: (int)button, b: arg);
                 return false;
             }
-            if (Gate.Host()) return StoreFlow.CheckNegotiationOwner(1);
-            return true;
+            if (Gate.Host()) return LastAllowed = StoreFlow.CheckNegotiationOwner(1);
+            return LastAllowed = true;
         }
 
         public static void After(StoreFlow.NegotiationButton button, string extra = "")
         {
-            if (Gate.Host()) StoreFlow.HostAnnounceClick(1, StoreFlow.ButtonLabel(button, extra));
+            if (Gate.Host() && LastAllowed) StoreFlow.HostAnnounceClick(1, StoreFlow.ButtonLabel(button, extra));
         }
     }
 
@@ -265,19 +308,20 @@ namespace ProbablyStolenTogether.Sync
     {
         private static bool Prefix(BargainType type, int percent)
         {
+            NegoGate.LastAllowed = false;
             if (Gate.Client())
             {
                 if (!StoreFlow.CheckNegotiationOwner(2)) return false;
                 CoopWorld.SendRequest(RequestKind.Bargain, a: (int)type, b: percent);
                 return false;
             }
-            if (Gate.Host()) return StoreFlow.CheckNegotiationOwner(1);
-            return true;
+            if (Gate.Host()) return NegoGate.LastAllowed = StoreFlow.CheckNegotiationOwner(1);
+            return NegoGate.LastAllowed = true;
         }
 
         private static void Postfix(BargainType type, int percent)
         {
-            if (Gate.Host()) StoreFlow.HostAnnounceClick(1, L.T("nego_bargain", type, percent));
+            if (Gate.Host() && NegoGate.LastAllowed) StoreFlow.HostAnnounceClick(1, L.T("nego_bargain", type, percent));
         }
     }
 
@@ -349,6 +393,13 @@ namespace ProbablyStolenTogether.Sync
             }
             return true;
         }
+    }
+
+    // 客机不自己算服务价格（打开结算平板时游戏会重算一部分），统一用主机发来的
+    [HarmonyPatch(typeof(StoreService), nameof(StoreService.UpdateCost))]
+    internal static class Day_ServiceCost
+    {
+        private static bool Prefix() => !CoopWorld.ClientActive;
     }
 
     [HarmonyPatch(typeof(EndOfDayUIManager), "OnToggled")]

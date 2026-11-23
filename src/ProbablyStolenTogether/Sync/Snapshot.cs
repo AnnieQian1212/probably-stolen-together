@@ -228,6 +228,9 @@ namespace ProbablyStolenTogether.Sync
                 FireModHook("FireOnGameLoadedInit");
                 ES3.DeserializeInto<PlayerStore>(ps, store);
                 ES3.DeserializeInto<StoreStation>(st, StoreStation.Instance);
+                // 夜间报告只在新的一天弹出。中途加入、重连时主机白天新增的几条记录不该当成早上的报告弹出来
+                // （游戏读档后看 nightLogs 是否为空来决定要不要弹报告）
+                if (_rxReason != SnapshotReason.NewDay) store.nightLogs?.Clear();
                 store.contrabandMarkupCritial = 150;
                 StoreService.HealIntroducedAfterLoad();
                 StoreClientData.HealButcherArrestAfterLoad();
