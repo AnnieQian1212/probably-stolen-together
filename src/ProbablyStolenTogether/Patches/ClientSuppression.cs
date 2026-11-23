@@ -120,6 +120,54 @@ namespace ProbablyStolenTogether.Patches
         private static bool Prefix() => !Client.InHostWorld;
     }
 
+    // ── 霰弹枪和安全官：客机只播画面（由 StoreCombat 照主机的事件调用），后续的游戏逻辑只在主机做 ──
+
+    // 顾客倒地后安全官进店处理（改状态、叫安全官）
+    [HarmonyPatch(typeof(StoreUIManager), nameof(StoreUIManager.StartShootoutSequence))]
+    internal static class Suppress_StartShootoutSequence
+    {
+        private static bool Prefix() => !Client.InHostWorld;
+    }
+
+    // 安全官走到柜台后：开始逮捕或枪战的对话（里面有随机结果）
+    [HarmonyPatch(typeof(StoreUIManager), nameof(StoreUIManager.OnGenericArrived))]
+    internal static class Suppress_OnGenericArrived
+    {
+        private static bool Prefix() => !Client.InHostWorld;
+    }
+
+    // 安全官离开后：开玻璃门、执行举报后的回调（玻璃门由主机的状态位同步）
+    [HarmonyPatch(typeof(StoreUIManager), nameof(StoreUIManager.OnGenericLeft))]
+    internal static class Suppress_OnGenericLeft
+    {
+        private static bool Prefix() => !Client.InHostWorld;
+    }
+
+    // 举枪时顾客随机说一句反应：主机说的那句会同步过来，客机不自己再抽一句
+    [HarmonyPatch(typeof(AugHelper), nameof(AugHelper.GetClientReactionUnholster))]
+    internal static class Suppress_ClientReactionUnholster
+    {
+        private static bool Prefix(ref Dialogue __result)
+        {
+            if (!Client.InHostWorld) return true;
+            __result = null;
+            return false;
+        }
+    }
+
+    // 开枪时的成就计数、取消顾客的化学品反馈：只在主机做
+    [HarmonyPatch(typeof(AchievementTracker), nameof(AchievementTracker.CheckAugHunter))]
+    internal static class Suppress_CheckAugHunter
+    {
+        private static bool Prefix() => !Client.InHostWorld;
+    }
+
+    [HarmonyPatch(typeof(ChemicalFeedbackHelper), nameof(ChemicalFeedbackHelper.CancelFeedbackForShotClient))]
+    internal static class Suppress_CancelFeedbackForShotClient
+    {
+        private static bool Prefix() => !Client.InHostWorld;
+    }
+
     // 早上的夜间报告：显示照常，但"执行夜间动作"只在主机做
     [HarmonyPatch(typeof(StartOfDayUIManager), nameof(StartOfDayUIManager.InitPanel))]
     internal static class Suppress_NightlyActions

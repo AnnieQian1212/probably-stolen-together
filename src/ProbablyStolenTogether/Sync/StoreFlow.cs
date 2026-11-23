@@ -34,7 +34,7 @@ namespace ProbablyStolenTogether.Sync
         public static void Update()
         {
             if (CoopWorld.HostActive) HostBroadcastState();
-            if (CoopWorld.ClientActive) ClientRefreshTablet();
+            if (CoopWorld.ClientActive) { ClientRefreshTablet(); ClientAimUpdate(); }
         }
 
         /// <summary>客机刚载入快照：把当前的阶段、顾客、对话都发一遍。</summary>
@@ -47,6 +47,7 @@ namespace ProbablyStolenTogether.Sync
             var current = PlayerStore.Instance.currentClientInstance;
             if (current != null) SendCustomer(current, present: true);
             BroadcastBargainState();
+            HostSendCombatState();
         }
 
         // ═════════════ 1. 营业阶段、天数、金钱 ═════════════
@@ -68,12 +69,13 @@ namespace ProbablyStolenTogether.Sync
                 Outside = map != null && map.IsOutside,
                 LocationId = map != null && map.Current != null ? map.Current.Id : "",
                 Queue = s.storeClientManager?.clientStack?.Count ?? 0,
+                Flags = (int)CaptureFlags(),
             };
         }
 
         private static bool Same(StoreStateMsg a, StoreStateMsg b) =>
             a != null && b != null && a.Phase == b.Phase && a.Day == b.Day && a.Cash == b.Cash && a.FoodStamps == b.FoodStamps
-            && a.VisitsLeft == b.VisitsLeft && a.Outside == b.Outside && a.LocationId == b.LocationId && a.Queue == b.Queue;
+            && a.VisitsLeft == b.VisitsLeft && a.Outside == b.Outside && a.LocationId == b.LocationId && a.Queue == b.Queue && a.Flags == b.Flags;
 
         /// <summary>客机：主机门外排队的顾客数。</summary>
         public static int RemoteQueue { get; private set; }
@@ -110,6 +112,7 @@ namespace ProbablyStolenTogether.Sync
                     if (s.commissaryData != null) s.commissaryData.redeemedCredit = m.FoodStamps;
                     s.visitLeftTonight = m.VisitsLeft;
                     RemoteQueue = m.Queue;
+                    ClientApplyFlags((StoreFlags)m.Flags);
                 }
             }
             catch (Exception e) { CoopLog.Warn("应用店铺状态出错: " + e.Message); }
@@ -134,6 +137,9 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.Shutter: HostShutter(2); break;
                         case RequestKind.Bell: HostBell(); break;
                         case RequestKind.Report: using (CoopWorld.Apply()) StoreSecButton.Instance?.OnClick(); break;
+                        case RequestKind.Shotgun: HostShotgun(req.A != 0); break;
+                        case RequestKind.ShotgunFire: HostFire(); break;
+                        case RequestKind.Confront: HostConfront(req); break;
                         case RequestKind.Scavenge: using (CoopWorld.Apply()) ScavHelper.ScavengeDumpingGrounds(); break;
                         case RequestKind.DialogueAdvance: using (CoopWorld.Apply()) DialogUIManager.Instance?.OnAdvancePressed(); break;
                         case RequestKind.DialogueChoice: using (CoopWorld.Apply()) DialogUIManager.Instance?.SelectChoice(req.A); break;
@@ -176,6 +182,10 @@ namespace ProbablyStolenTogether.Sync
                     UI.Overlay.Toast(L.T(string.IsNullOrEmpty(m.S) ? "toast_request_rejected" : m.S, other), 2.5f); break;
                 case EventKind.ChecksumMismatch:
                     Debugging.Checksums.OnRemoteMismatch(); break;
+                case EventKind.Shooting:
+                    ClientApplyShooting((ShootOp)m.A); break;
+                case EventKind.SecGuard:
+                    ClientApplySecGuard(m.A, m.B, m.S); break;
             }
         }
 
@@ -259,6 +269,7 @@ namespace ProbablyStolenTogether.Sync
                 msg.BuyIds = new List<string>(c.clientBuyingIdList ?? new List<string>());
                 msg.BlackTags = new List<string>(c.clientBlackTagList ?? new List<string>());
                 msg.BlackIds = new List<string>(c.clientBlackIdList ?? new List<string>());
+                msg.ShootFlags = (int)CaptureShootFlags(c);
             }
             msg.QueueLeft = PlayerStore.Instance.storeClientManager?.clientStack?.Count ?? 0;
             CoopSession.Send(msg, Delivery.Reliable);
@@ -298,6 +309,7 @@ namespace ProbablyStolenTogether.Sync
                     shell.clientBlackIdList.AddRange(m.BlackIds);
                     if (m.UseBudget) shell.SetClientBudget(m.Budget);
                     shell.useClientBudget = m.UseBudget;
+                    ApplyShootFlags(shell, (CustomerShootFlags)m.ShootFlags);
                     shell.mainDialogue = null; // 主对话由主机一句句发过来
 
                     StoreClientMono.Instance.image.sprite = SpriteDict.Instance.ShowClientSprite(shell.GetSprite());
@@ -339,6 +351,7 @@ namespace ProbablyStolenTogether.Sync
         private static void ClientApplyLine(DialogueLineMsg m)
         {
             if (!CoopWorld.ClientActive || DialogUIManager.Instance == null) return;
+            if (_aimSwitchPending) { _aimSwitchLine = m; _aimSwitchLineFrame = Time.frameCount; }
             var d = new Dialogue { title = m.Title, plainText = m.Text, priority = 100 };
             if (m.Choices.Count > 0)
             {
@@ -424,10 +437,16 @@ namespace ProbablyStolenTogether.Sync
 
         internal static void HostAnnounceClick(int player, string label)
         {
+            HostAnnounce(player, label);
+            BroadcastBargainState();
+        }
+
+        /// <summary>主机：告诉另一个人"P1/P2：做了什么"（P1 的操作发给客机显示，P2 的操作在主机上显示）。</summary>
+        internal static void HostAnnounce(int player, string label)
+        {
             if (!CoopSession.IsConnected) return;
             if (player == 1) CoopWorld.SendEvent(EventKind.NegotiationClick, a: 1, s: label);
             else UI.Overlay.Toast(L.T("toast_nego_click", $"P2 {CoopSession.Remote?.Name}", label), 2.5f);
-            BroadcastBargainState();
         }
 
         internal static string ButtonLabel(NegotiationButton b, string extra = "")

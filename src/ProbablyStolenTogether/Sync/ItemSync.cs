@@ -508,7 +508,13 @@ namespace ProbablyStolenTogether.Sync
             StoreFlow.MarkTabletDirty();
             using (CoopWorld.Apply())
             {
+#if COOP_DEV
+                long p0 = Debugging.FrameProbe.Now();
+#endif
                 var index = CoopWorld.BuildIndex();
+#if COOP_DEV
+                Debugging.FrameProbe.Add("apply.index", p0); p0 = Debugging.FrameProbe.Now();
+#endif
                 GameInventory oldInv = null;
                 ItemSlot? oldSlot = null;
                 if (index.TryGetValue(m.UniqueId, out var existing) || Parked.TryGetValue(m.UniqueId, out existing))
@@ -519,6 +525,9 @@ namespace ProbablyStolenTogether.Sync
                     DestroyLocal(existing, alsoChildren: true);
                     Parked.Remove(m.UniqueId);
                 }
+#if COOP_DEV
+                Debugging.FrameProbe.Add("apply.destroy", p0); p0 = Debugging.FrameProbe.Now();
+#endif
 
                 GameItem item;
                 try { item = Decode(m); }
@@ -528,6 +537,10 @@ namespace ProbablyStolenTogether.Sync
                     return;
                 }
                 if (item == null) return;
+#if COOP_DEV
+                Debugging.FrameProbe.Add("apply.decode", p0); p0 = Debugging.FrameProbe.Now();
+                Debugging.FrameProbe.Add("res " + item.identifier, Debugging.FrameProbe.Now());
+#endif
 
                 if (HostLocations.TryGetValue(m.UniqueId, out var loc))
                 {
@@ -544,8 +557,14 @@ namespace ProbablyStolenTogether.Sync
                     Parked[m.UniqueId] = item;
                 }
 
+#if COOP_DEV
+                Debugging.FrameProbe.Add("apply.place", p0); p0 = Debugging.FrameProbe.Now();
+#endif
                 // 容器带进来的子物品如果在别处已经有同 id 的旧副本，删掉旧的
                 RemoveDuplicatesOf(item);
+#if COOP_DEV
+                Debugging.FrameProbe.Add("apply.dups", p0);
+#endif
 
                 // 这件物品是容器：之前没法应用的格子状态现在可以应用了
                 var key = new InvRef(InvRef.Container, m.UniqueId);

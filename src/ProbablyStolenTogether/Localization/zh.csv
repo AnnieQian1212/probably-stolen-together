@@ -213,6 +213,10 @@ choice_first_wins,谁先选就用谁的。
 toast_backpack_chosen,{0} 选了 {1}
 toast_backpack_need_gun,得带一个装着枪的背包
 toast_cannot_buy,买不了
+toast_cannot_confront,质问不了
+act_confront,当面质问
+act_shotgun_raise,举起霰弹枪
+act_shotgun_fire,开枪
 
 # ── 结算和换日 ──
 toast_you_ready,你准备好了

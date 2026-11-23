@@ -131,8 +131,10 @@ namespace NetSmokeTest
             var req = RoundTrip(new RequestMsg { Kind = RequestKind.MoveItem, A = 42, B = InvRef.Container, C = -101, D = packed, E = 3, S = "x" });
             Check(req.Kind == RequestKind.MoveItem && req.A == 42 && req.C == -101 && req.D == packed && req.E == 3, "Request 字段");
 
-            var cust = RoundTrip(new CustomerMsg { Present = true, Seq = 5, DisplayName = "拾荒者", Intent = 2, UseBudget = true, Budget = 1500, BuyTags = new List<string> { "FOOD" } });
-            Check(cust.Present && cust.Seq == 5 && cust.DisplayName == "拾荒者" && cust.Budget == 1500 && cust.BuyTags.Count == 1, "Customer 字段");
+            var cust = RoundTrip(new CustomerMsg { Present = true, Seq = 5, DisplayName = "拾荒者", Intent = 2, UseBudget = true, Budget = 1500, BuyTags = new List<string> { "FOOD" }, QueueLeft = 2,
+                ShootFlags = (int)(CustomerShootFlags.Arrestable | CustomerShootFlags.SurvivesShot) });
+            Check(cust.Present && cust.Seq == 5 && cust.DisplayName == "拾荒者" && cust.Budget == 1500 && cust.BuyTags.Count == 1 && cust.QueueLeft == 2
+                && cust.ShootFlags == (int)(CustomerShootFlags.Arrestable | CustomerShootFlags.SurvivesShot), "Customer 字段（含能不能开枪）");
 
             var line = RoundTrip(new DialogueLineMsg { LineId = 9, Title = "PLAYER", Text = "你好", Choices = new List<string> { "买", "不买" }, ChoiceEnabled = new List<bool> { true, false } });
             Check(line.Choices.Count == 2 && line.Choices[1] == "不买" && !line.ChoiceEnabled[1], "DialogueLine 选项");
@@ -142,8 +144,16 @@ namespace NetSmokeTest
             var eod = RoundTrip(new DayFlowMsg { Op = DayFlowOp.EndOfDayOpen, Options = new List<string> { "CLEANING" }, OptionLabels = new List<string> { "INSURANCE|627|0|1", "CLEANING|22|0|1", "SMUGGLER|500|0|1" } });
             Check(eod.Options.Count == 1 && eod.OptionLabels.Count == 3 && eod.OptionLabels[2] == "SMUGGLER|500|0|1", "DayFlow 两个列表长度不同也能完整传过去");
 
-            var st = RoundTrip(new StoreStateMsg { Phase = 1, Day = 44, Cash = -20, FoodStamps = 3, VisitsLeft = 1, Outside = true, LocationId = "commissary", Queue = 16 });
-            Check(st.Cash == -20 && st.LocationId == "commissary" && st.Queue == 16, "StoreState 含门外排队人数");
+            var st = RoundTrip(new StoreStateMsg { Phase = 1, Day = 44, Cash = -20, FoodStamps = 3, VisitsLeft = 1, Outside = true, LocationId = "commissary", Queue = 16,
+                Flags = (int)(StoreFlags.Shootout | StoreFlags.GlassClosed | StoreFlags.ShotgunUnlocked) });
+            Check(st.Cash == -20 && st.LocationId == "commissary" && st.Queue == 16
+                && st.Flags == (int)(StoreFlags.Shootout | StoreFlags.GlassClosed | StoreFlags.ShotgunUnlocked), "StoreState 含门外排队人数和状态位");
+            var conf = RoundTrip(new RequestMsg { Kind = RequestKind.Confront, A = 4, B = 9001 });
+            Check(conf.Kind == RequestKind.Confront && conf.A == 4 && conf.B == 9001, "质问请求");
+            var shoot = RoundTrip(new EventMsg { Kind = EventKind.Shooting, A = (int)ShootOp.Shot });
+            Check(shoot.Kind == EventKind.Shooting && (ShootOp)shoot.A == ShootOp.Shot, "开枪事件");
+            var sec = RoundTrip(new EventMsg { Kind = EventKind.SecGuard, A = 2, B = 1, S = "maleSec_3" });
+            Check(sec.A == 2 && sec.B == 1 && sec.S == "maleSec_3", "安全官事件");
             RoundTrip(new VoteMsg { VoteId = 1, Kind = VoteKind.Travel, Proposer = 2, Arg = "dr_jackson", Label = "Jackson 医生" });
             RoundTrip(new EventMsg { Kind = EventKind.BargainState, A = 0x3FF, B = 0x19324B64 });
             RoundTrip(new ChecksumMsg { Seq = 1, Money = 1, Phase = 2, Items = 3, Customer = 4 });

@@ -301,6 +301,7 @@ namespace ProbablyStolenTogether.Sync
                 catch (Exception e) { CoopLog.Warn("打开卷帘门画面出错: " + e.Message); }
                 CoopWorld.WorldLoaded = true;
                 ItemSync.OnLocalWorldLoaded();
+                StoreFlow.OnLocalWorldLoaded();
                 CoopSession.Send(new WorldReadyMsg { SnapId = id }, Delivery.Reliable);
             });
         }

@@ -25,6 +25,8 @@ namespace ProbablyStolenTogether.Debugging
         public static bool Active => Role != null;
         /// <summary>开窗口看画面时放慢（等待时间和自动投票的延迟都乘这个数），方便截图。</summary>
         public static float Slow = 1f;
+        /// <summary>只跑某几段（加快排查），逗号分隔：trade, reconnect, confront, shotgun。</summary>
+        public static string Only = "";
 
         private static bool _started;
         private static int _cmdId;
@@ -44,6 +46,7 @@ namespace ProbablyStolenTogether.Debugging
                 else if (args[i] == "-pst-slot" && int.TryParse(args[i + 1], out int s)) Slot = s;
                 else if (args[i] == "-pst-port" && int.TryParse(args[i + 1], out int p)) Port = p;
                 else if (args[i] == "-pst-slow" && float.TryParse(args[i + 1], out float f)) Slow = Mathf.Max(1f, f);
+                else if (args[i] == "-pst-only") Only = args[i + 1];
             }
             if (Role != "host" && Role != "client") Role = null;
             if (!Active) return;
@@ -95,6 +98,31 @@ namespace ProbablyStolenTogether.Debugging
             Record("客机加入并载入主机的店", CoopWorld.HostActive, CoopSession.StatusDetail);
             if (!CoopWorld.HostActive) { yield return Finish(); yield break; }
             yield return Converge("加入后两边状态一致", 30f);
+
+            if (Only != "")
+            {
+                // 只跑指定的几段（逗号分隔，按顺序）：trade, reconnect, confront, shotgun
+                Log("只测：" + Only);
+                if (PlayerStore.Instance.storeState != PlayerStore.StoreState.OPEN)
+                {
+                    yield return ClientDo("shutter");
+                    yield return Wait(() => PlayerStore.Instance.storeState == PlayerStore.StoreState.OPEN, 15f);
+                    yield return Delay(3f);
+                }
+                foreach (var step in Only.Split(','))
+                {
+                    switch (step.Trim())
+                    {
+                        case "trade": yield return Trade(); break;
+                        case "reconnect": yield return MidBusinessReconnect(); break;
+                        case "confront": yield return ConfrontTest(); break;
+                        case "shotgun": yield return ShotgunTest(); break;
+                        default: Log("不认识的步骤 " + step); break;
+                    }
+                }
+                yield return Finish();
+                yield break;
+            }
 
             // ── 空闲时不应该反复同步 ──
             yield return ClientDo("stats");
@@ -165,6 +193,10 @@ namespace ProbablyStolenTogether.Debugging
 
                 // ── 营业中、店里有顾客时断线重连（由外部脚本关掉客机再重开） ──
                 yield return MidBusinessReconnect();
+
+                // ── 当面质问、霰弹枪（客机操作，主机执行） ──
+                yield return ConfrontTest();
+                yield return ShotgunTest();
 
                 // ── 关店投票（客机发起，主机自动同意） ──
                 // 店里有不能送走的顾客（例如安全检查员）时游戏本身不让关店：先由主机把顾客都打发走
@@ -366,6 +398,180 @@ namespace ProbablyStolenTogether.Debugging
                 Record("营业中重连后客机没有弹出夜间报告", (LastReply?.S2 ?? "").StartsWith("hidden"), LastReply?.S2 ?? "(客机没回复)");
                 yield return ClientDo("shutterview");
                 Record("营业中重连后客机的卷帘门是开着的", LastReply?.S2 == "open", LastReply?.S2 ?? "(客机没回复)");
+            }
+        }
+
+        /// <summary>确保店里有顾客（按铃，最多试几次）。</summary>
+        private static IEnumerator EnsureCustomer()
+        {
+            for (int i = 0; i < 3 && PlayerStore.Instance.currentClientInstance == null; i++)
+            {
+                yield return ClientDo("bell");
+                yield return Wait(() => PlayerStore.Instance.currentClientInstance != null, 25f);
+            }
+            yield return Delay(3f);
+        }
+
+        private static IEnumerator ConfrontTest()
+        {
+            if (PlayerStore.Instance.storeState != PlayerStore.StoreState.OPEN) yield break;
+            // 柜台可能被上一位卖东西的顾客的货堆满了：先送走顾客、清掉柜台上不属于玩家的东西
+            if (PlayerStore.Instance.currentClientInstance != null) PlayerStore.Instance.DismissCurrentClient();
+            yield return Delay(3f);
+            PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+            yield return Delay(1f);
+            yield return EnsureCustomer();
+            if (PlayerStore.Instance.currentClientInstance == null) { Record("质问测试：叫来顾客", false, "没有顾客"); yield break; }
+            if (!EmporiumEntry.Instance.frontInvinvElement.CanTakeAnything()) PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+
+            // 测试用：在柜台上放一包自称是真货的假烟（游戏里会有顾客拿这种烟来卖），让客机来质问
+            var cig = PreBuiltItemHelper.FakeCigarette();
+            bool added = PlayerStore.Instance.TryAddDirectSellingItemToTable(cig, false);
+            Record("主机在柜台上放一包假烟（测试用）", added && cig.uniqueId != 0, $"uid={cig.uniqueId}，柜台上 {EmporiumEntry.Instance.frontInvinvElement.childItems.Count} 件");
+            if (!added) yield break;
+            int uid = cig.uniqueId;
+            string[] reasons = { "CIGARETTE_LETTERING_ISSUE", "CIGARETTE_COLOR_ISSUE", "CIGARETTE_SEAL_ISSUE", "CIGARETTE_LOGO_ISSUE", "CIGARETTE_BOX_ISSUE" };
+            int pick = -1;
+            for (int i = 0; i < reasons.Length && pick < 0; i++) if (cig.IsTag(reasons[i])) pick = i;
+            Log($"假烟的毛病：{(pick < 0 ? "（没有）" : reasons[pick])}，客机勾第 {Math.Max(pick, 0) + 1} 项");
+            int mask = 1 << Math.Max(pick, 0);
+            yield return Delay(2f);
+
+            yield return ClientDo("confront", $"{uid},{mask}");
+            Record("客机打开检查面板，有质问选项，点了质问", (LastReply?.S ?? "").StartsWith("ok"), LastReply?.S ?? "(客机没回复)");
+            yield return Wait(() => cig.IsTag("ALREADY_CONFRONTED_TAG"), 10f);
+            Record("主机执行了客机的质问（勾对了，东西标记为已质问）", cig.IsTag("ALREADY_CONFRONTED_TAG"), "");
+            yield return Delay(1.5f);
+            yield return ClientDo("bubble");
+            string hb = BubbleInfo(), cb = LastReply?.S2 ?? "(客机没回复)";
+            Record("质问后顾客说的话两边一样", hb == cb, $"主机 [{hb}] / 客机 [{cb}]");
+            yield return Delay(2f);
+            yield return ClientDo("inspect", uid.ToString());
+            Record("质问过的东西客机上不能再质问", LastReply?.S2 == "panel=off", LastReply?.S2 ?? "(客机没回复)");
+            yield return Converge("质问后两边一致（含物品的标签和特征）", 15f);
+
+            // 收拾：送走顾客，把测试用的烟从柜台上拿掉
+            if (PlayerStore.Instance.currentClientInstance != null) PlayerStore.Instance.DismissCurrentClient();
+            yield return Delay(3f);
+            PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+            yield return Delay(2f);
+        }
+
+        /// <summary>霰弹枪和安全官的画面状态：两边应该一样。</summary>
+        private static string GunState()
+        {
+            var ui = StoreUIManager.Instance;
+            var s = PlayerStore.Instance;
+            if (ui == null || s == null) return "none";
+            string Sec(GenericClientMono g) => g == null || !g.gameObject.activeSelf ? "-" : (g.image != null && g.image.sprite != null ? g.image.sprite.name : "?");
+            bool glass = ui.StoreGlass != null && ui.StoreGlass.IsClosed;
+            return $"gun={(ui.shotgun != null && ui.shotgun.activeSelf ? "on" : "off")} aim={ui.isShootingMode} shot={ui.isShot} shootout={s.isHandlingShootout} " +
+                   $"arrest={s.isClientBeingArrested} glass={(glass ? "closed" : "open")} body={(ui.body != null && ui.body.activeSelf)} sec1={Sec(ui.secGameObject)} sec2={Sec(ui.secGameObject2)}";
+        }
+
+        private static IEnumerator CompareGun(string step)
+        {
+            yield return ClientDo("gunstate");
+            string mine = GunState(), theirs = LastReply?.S2 ?? "(客机没回复)";
+            Record(step, mine == theirs, mine == theirs ? mine : $"\n      主机 {mine}\n      客机 {theirs}");
+        }
+
+        /// <summary>等客机的画面状态里出现某一项（客机卡一下时画面会晚一点跟上）。</summary>
+        private static IEnumerator WaitClientGun(string contains, float timeout)
+        {
+            float start = Time.unscaledTime;
+            while (Time.unscaledTime - start < timeout)
+            {
+                yield return ClientDo("gunstate");
+                if ((LastReply?.S2 ?? "").Contains(contains)) break;
+                yield return Delay(0.3f);
+            }
+            float took = Time.unscaledTime - start;
+            if (took > 1.5f) Log($"客机画面过了 {took:0.0} 秒才跟上（{contains}）");
+        }
+
+        private static IEnumerator ShotgunTest()
+        {
+            if (PlayerStore.Instance.storeState != PlayerStore.StoreState.OPEN) yield break;
+            var ui = StoreUIManager.Instance;
+            var s = PlayerStore.Instance;
+            if (!s.isShootingUnlocked)
+            {
+                Log("这个存档还没有霰弹枪，测试用直接解锁");
+                Shotgun.Unlock();
+            }
+            yield return Delay(2f);
+            yield return CompareGun("柜台上的霰弹枪两边一样");
+            var gun = ui.shotgun != null ? ui.shotgun.GetComponent<Shotgun>() : null;
+            if (gun == null) { Record("找到霰弹枪", false, ""); yield break; }
+
+            // 举起再放下
+            yield return AimableCustomer(gun);
+            if (!gun.CanPickup()) { Record("有能举枪瞄准的顾客", false, "换了几个顾客都不行"); yield break; }
+            yield return ClientDo("gun", "up");
+            yield return Wait(() => ui.isShootingMode, 5f);
+            Record("客机举枪，主机执行", ui.isShootingMode, LastReply?.S ?? "");
+            yield return WaitClientGun("aim=True", 8f);
+            yield return Delay(1f);
+            yield return CompareGun("举枪后两边都在瞄准画面");
+            yield return ClientDo("bubble");
+            string hb = BubbleInfo(), cb = LastReply?.S2 ?? "(客机没回复)";
+            Record("举枪时顾客的反应两边一样", hb == cb, $"主机 [{hb}] / 客机 [{cb}]");
+            yield return ClientDo("gun", "down");
+            yield return Wait(() => !ui.isShootingMode, 5f);
+            Record("客机放下枪，主机执行", !ui.isShootingMode, LastReply?.S ?? "");
+            yield return Delay(2f);
+            yield return CompareGun("放下枪后两边都回到普通画面");
+            yield return Converge("举枪又放下后两边一致", 15f);
+
+            // 举枪、开枪，等安全官来处理完
+            yield return AimableCustomer(gun);
+            if (!gun.CanPickup()) { Record("有能开枪的顾客", false, ""); yield break; }
+            var target = s.currentClientInstance.GetClientBlueprint();
+            Log($"开枪对象：{target.identifier}（通缉 {target.isWanted}，改造人 {target.isAug}，挨枪不死 {target.survivesShot}）");
+            yield return ClientDo("gun", "up");
+            yield return Wait(() => ui.isShootingMode, 5f);
+            yield return Delay(1f);
+            yield return ClientDo("fire");
+            yield return Wait(() => !ui.CanShoot(), 5f);
+            Record("客机开枪，主机执行", !ui.CanShoot(), $"isShot={ui.isShot}");
+            // 中枪、倒地的动画两边播放的时刻差一点点，等安全官到了再比较画面
+
+            bool secCompared = false;
+            float end = Time.unscaledTime + 90f;
+            while (Time.unscaledTime < end && (s.isHandlingShootout || ui.isShot || ui.isShootingMode || (target.survivesShot && s.currentClientInstance?.GetClientBlueprint() == target)))
+            {
+                if (!secCompared && ui.secGameObject != null && ui.secGameObject.gameObject.activeSelf && DialogUIManager.Instance.GetCurrentDialog() != null)
+                {
+                    secCompared = true;
+                    yield return Delay(1f);
+                    yield return CompareGun("安全官进店后两边一样（形象、尸体、状态）");
+                    yield return ClientDo("bubble");
+                    hb = BubbleInfo(); cb = LastReply?.S2 ?? "(客机没回复)";
+                    Record("安全官说的话两边一样", hb == cb, $"主机 [{hb}] / 客机 [{cb}]");
+                }
+                if (DialogUIManager.Instance.GetCurrentDialog() != null) yield return ClientDo("advance");
+                yield return Delay(1.5f);
+            }
+            Record("开枪后的处理结束", !s.isHandlingShootout && !ui.isShot && !ui.isShootingMode, GunState());
+            if (!target.survivesShot) Record("安全官来处理了", secCompared, "");
+            yield return Delay(4f);
+            yield return CompareGun("处理完后两边一样（安全官走了、尸体收走了）");
+            yield return Converge("开枪处理完后两边一致", 20f);
+        }
+
+        /// <summary>换顾客，直到柜台的霰弹枪能拿起来瞄准当前顾客。</summary>
+        private static IEnumerator AimableCustomer(Shotgun gun)
+        {
+            for (int k = 0; k < 6; k++)
+            {
+                if (PlayerStore.Instance.currentClientInstance != null && gun.CanPickup()) yield break;
+                if (PlayerStore.Instance.currentClientInstance != null)
+                {
+                    PlayerStore.Instance.DismissCurrentClient();
+                    yield return Delay(3f);
+                }
+                yield return EnsureCustomer();
             }
         }
 
@@ -671,6 +877,43 @@ namespace ProbablyStolenTogether.Debugging
                         }
                     case "nightlogs": extra = MorningInfo(); break;
                     case "negostate": extra = NegoState(); break;
+                    case "gunstate": extra = GunState(); break;
+                    case "gun":
+                        {
+                            var ui = StoreUIManager.Instance;
+                            var g = ui.shotgun.GetComponent<Shotgun>();
+                            if ((arg == "up") == ui.isShootingMode) result = "已经是这个状态";
+                            else if (arg == "up" && !g.CanPickup()) result = "客机上拿不起枪";
+                            else g.OnClick();
+                            break;
+                        }
+                    case "fire": StoreFlow.ClientFire(); break;
+                    case "inspect":
+                        {
+                            var ui = InspectionUIManager.Instance;
+                            ui.OnInspectItem(CoopWorld.FindItem(int.Parse(arg)));
+                            extra = ui.confrontPanel.activeSelf ? "panel=on" : "panel=off";
+                            ui.CloseUI();
+                            break;
+                        }
+                    case "confront":
+                        {
+                            var p = arg.Split(',');
+                            var item = CoopWorld.FindItem(int.Parse(p[0]));
+                            int mask = int.Parse(p[1]);
+                            var ui = InspectionUIManager.Instance;
+                            if (item == null) { result = "找不到物品"; break; }
+                            ui.OnInspectItem(item);
+                            if (!ui.confrontPanel.activeSelf) { result = "没有质问选项"; ui.CloseUI(); break; }
+                            ui.toggle1.isOn = (mask & 1) != 0;
+                            ui.toggle2.isOn = (mask & 2) != 0;
+                            ui.toggle3.isOn = (mask & 4) != 0;
+                            ui.toggle4.isOn = (mask & 8) != 0;
+                            ui.toggle5.isOn = (mask & 16) != 0;
+                            ui.OnConfront();
+                            result = $"ok（{item.identifier}，勾了 {mask}，面板{(ui.panel.activeSelf ? "没关" : "已关")}）";
+                            break;
+                        }
                     case "bargain":
                         {
                             var p = arg.Split(',');

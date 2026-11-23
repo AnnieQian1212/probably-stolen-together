@@ -10,7 +10,7 @@ namespace ProbablyStolenTogether.Net
     /// </summary>
     public static class Protocol
     {
-        public const int Version = 3;
+        public const int Version = 4;
 
         /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
         public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
@@ -389,9 +389,24 @@ namespace ProbablyStolenTogether.Net
         public bool Outside;        // 主机在外面
         public string LocationId = "";
         public int Queue;           // 门外排队的顾客数（客机没有自己的队列，柜台上的计数器要显示主机的）
+        public int Flags;           // StoreFlags：逮捕、枪战、顾客中枪、玻璃门、当前顾客被举报等
 
-        public void Write(NetWriter w) { w.Put(Phase); w.Put(Day); w.Put(Cash); w.Put(FoodStamps); w.Put(VisitsLeft); w.Put(Outside); w.Put(LocationId); w.Put(Queue); }
-        public void Read(NetReader r) { Phase = r.GetByte(); Day = r.GetInt(); Cash = r.GetInt(); FoodStamps = r.GetInt(); VisitsLeft = r.GetInt(); Outside = r.GetBool(); LocationId = r.GetString(); Queue = r.GetInt(); }
+        public void Write(NetWriter w) { w.Put(Phase); w.Put(Day); w.Put(Cash); w.Put(FoodStamps); w.Put(VisitsLeft); w.Put(Outside); w.Put(LocationId); w.Put(Queue); w.Put(Flags); }
+        public void Read(NetReader r) { Phase = r.GetByte(); Day = r.GetInt(); Cash = r.GetInt(); FoodStamps = r.GetInt(); VisitsLeft = r.GetInt(); Outside = r.GetBool(); LocationId = r.GetString(); Queue = r.GetInt(); Flags = r.GetInt(); }
+    }
+
+    /// <summary>StoreStateMsg.Flags 的各位。</summary>
+    [Flags]
+    public enum StoreFlags
+    {
+        None = 0,
+        Arrested = 1,          // PlayerStore.isClientBeingArrested
+        Shootout = 2,          // PlayerStore.isHandlingShootout
+        Shot = 4,              // StoreUIManager.isShot
+        GlassClosed = 8,       // 玻璃门关着（举报后会关上）
+        Reported = 16,         // 当前顾客被举报了
+        NonShootable = 32,     // 当前顾客不能再开枪（例如挨了一枪没死）
+        ShotgunUnlocked = 64,  // PlayerStore.isShootingUnlocked
     }
 
     /// <summary>格子引用：固定的格子用 Kind 区分；容器物品里的格子用 Kind = Container + 容器物品的 uniqueId。</summary>
@@ -489,9 +504,12 @@ namespace ProbablyStolenTogether.Net
         Shutter = 10,        // 点卷帘门（开店直接执行；关店发起投票）
         Bell = 11,           // 按铃叫下一位 / 赶走顾客
         Report = 12,         // 按举报按钮
+        Shotgun = 13,        // A=1 举起霰弹枪 / 0 放下
+        ShotgunFire = 14,    // 开枪
         DialogueAdvance = 20,// 推进对话（Space 或点气泡）
         DialogueChoice = 21, // A=选项序号
         ClickCustomer = 22,  // 点顾客（打开交易平板）
+        Confront = 23,       // 当面质问：A=勾选的瑕疵（第 1-5 项的位掩码）, B=物品 id
         Negotiation = 30,    // A=NegotiationButton, B=参数（行物品 id 等）
         Bargain = 31,        // A=BargainType, B=百分比
         Bedroll = 40,        // 点床铺（打开结算平板）
@@ -536,6 +554,8 @@ namespace ProbablyStolenTogether.Net
         BargainState = 5,    // A=已用过的议价按钮位掩码, B=议价开关
         RequestRejected = 6, // S=原因文字键
         ChecksumMismatch = 7,// 客机发现校验值不一致，请主机也导出状态
+        Shooting = 8,        // A=ShootOp：举枪、放下、开枪、枪战结束的黑屏
+        SecGuard = 9,        // A=第几个安全官（1/2）, B=1 进店 / 2 离开, S=形象
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
     }
@@ -593,6 +613,7 @@ namespace ProbablyStolenTogether.Net
         public int Budget;
         public int BuyMod, SellMod;
         public bool IsWanted, IsAug, MultiBuyDisabled;
+        public int ShootFlags;       // CustomerShootFlags：能不能举报、开枪、挨枪后会不会活着
         public List<string> Tags = new List<string>();
         public List<string> BuyTags = new List<string>();
         public List<string> BuyIds = new List<string>();
@@ -607,16 +628,31 @@ namespace ProbablyStolenTogether.Net
         {
             w.Put(Present); w.Put(Seq); w.Put(Identifier); w.Put(DisplayName); w.Put(SpriteName); w.Put(Intent); w.Put(Dismissable);
             w.Put(UseBudget); w.Put(Budget); w.Put(BuyMod); w.Put(SellMod); w.Put(IsWanted); w.Put(IsAug); w.Put(MultiBuyDisabled);
-            PutList(w, Tags); PutList(w, BuyTags); PutList(w, BuyIds); PutList(w, BlackTags); PutList(w, BlackIds); w.Put(QueueLeft);
+            PutList(w, Tags); PutList(w, BuyTags); PutList(w, BuyIds); PutList(w, BlackTags); PutList(w, BlackIds); w.Put(QueueLeft); w.Put(ShootFlags);
         }
 
         public void Read(NetReader r)
         {
             Present = r.GetBool(); Seq = r.GetInt(); Identifier = r.GetString(); DisplayName = r.GetString(); SpriteName = r.GetString(); Intent = r.GetInt(); Dismissable = r.GetBool();
             UseBudget = r.GetBool(); Budget = r.GetInt(); BuyMod = r.GetInt(); SellMod = r.GetInt(); IsWanted = r.GetBool(); IsAug = r.GetBool(); MultiBuyDisabled = r.GetBool();
-            Tags = GetList(r); BuyTags = GetList(r); BuyIds = GetList(r); BlackTags = GetList(r); BlackIds = GetList(r); QueueLeft = r.GetInt();
+            Tags = GetList(r); BuyTags = GetList(r); BuyIds = GetList(r); BlackTags = GetList(r); BlackIds = GetList(r); QueueLeft = r.GetInt(); ShootFlags = r.GetInt();
         }
     }
+
+    /// <summary>CustomerMsg.ShootFlags 的各位（StoreClient 上同名的字段）。</summary>
+    [Flags]
+    public enum CustomerShootFlags
+    {
+        None = 0,
+        Arrestable = 1,
+        ForceShootable = 2,
+        IsSecurity = 4,
+        NonShootable = 8,
+        SurvivesShot = 16,
+        NonDismissableArrestable = 32,
+    }
+
+    public enum ShootOp { Enter = 1, Exit = 2, Shot = 3, ShootoutLeave = 4 }
 
     public sealed class DialogueLineMsg : IMessage
     {

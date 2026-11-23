@@ -54,17 +54,7 @@ namespace ProbablyStolenTogether.Sync
         }
     }
 
-    [HarmonyPatch(typeof(Shotgun), nameof(Shotgun.OnClick))]
-    internal static class Flow_Shotgun
-    {
-        private static bool Prefix() => !Gate.Client() || CoopWorld.BlockUnsupported("Shotgun");
-    }
-
-    [HarmonyPatch(typeof(InspectionUIManager), nameof(InspectionUIManager.OnConfront))]
-    internal static class Flow_Confront
-    {
-        private static bool Prefix() => !Gate.Client() || CoopWorld.BlockUnsupported("Confront");
-    }
+    // 霰弹枪、当面质问、安全官见 StoreCombatPatches.cs
 
     // 柜台上"门外排队人数"的计数器：客机没有自己的顾客队列，显示主机的
     [HarmonyPatch(typeof(StoreClientCounter), "Update")]

@@ -213,6 +213,10 @@ choice_first_wins,Whoever picks first decides.
 toast_backpack_chosen,{0} chose {1}
 toast_backpack_need_gun,You need a backpack with a gun in it
 toast_cannot_buy,Can't buy that
+toast_cannot_confront,Can't confront now
+act_confront,Confronted the customer
+act_shotgun_raise,Raised the shotgun
+act_shotgun_fire,Fired
 
 # ── End of day ──
 toast_you_ready,You're ready

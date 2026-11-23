@@ -411,8 +411,14 @@ namespace ProbablyStolenTogether.Net
             if (!IsConnected || peerId != Remote.PeerId) return;
             if (Handlers.TryGetValue(type, out var handler))
             {
+#if COOP_DEV
+                long t0 = Debugging.FrameProbe.Now();
+#endif
                 try { handler(msg); }
                 catch (Exception e) { CoopLog.Error($"处理消息 {type} 出错: {e}"); }
+#if COOP_DEV
+                Debugging.FrameProbe.Add("msg " + type, t0);
+#endif
             }
         }
 

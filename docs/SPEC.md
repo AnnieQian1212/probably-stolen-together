@@ -237,7 +237,8 @@
 | 43 | 对方打开窗口时，被打开的对象角落显示标记 | v0.1 在屏幕右上角显示"P2 在看：储物箱、电话"，以后再改成画在物品角落 | 同上，物品在屏幕上的位置要从 PixelWindow 换算 |
 | 44 | 鉴定信息对没鉴定过的人隐藏（tooltip、交易平板、笔记本、扫描器） | v0.1 先做物品 tooltip；交易平板特征列表、笔记本、扫描器以后补 | `GameItemElement.GetTooltipBasic`；其余位置见 GAME_SYSTEMS 第 8 节 |
 | 45 | （未提）客机加入时正在玩单人 | 只能在主菜单加入（从好友列表点"加入游戏"时如果在店里，会提示回主菜单），免得没存档的单人进度被主机的店覆盖 | 加入后客机会载入主机的店铺场景 |
-| 46 | （未提）客机开枪、当面质问顾客 | v0.1 这两个操作只有主机能做，客机点了会提示 | 这两个流程依赖主机本地的界面状态（射击模式、鉴定面板），转成请求要更多工作 |
+| 46 | （未提）客机开枪、当面质问顾客 | ~~v0.1 这两个操作只有主机能做，客机点了会提示~~ 已由第 49 条取代 | 这两个流程依赖主机本地的界面状态（射击模式、鉴定面板），转成请求要更多工作 |
+| 49 | 客机开枪、当面质问（第 23、46 条） | 补上（用户 2026-11-23 确认）。举枪是整个店的状态：谁举枪两边都进入瞄准画面，谁都可以开枪或放下，先到先得，主机执行。质问：客机在自己的检查面板上勾好瑕疵，把"哪件东西、勾了哪几项"发给主机执行，对话和物品变化照常同步。安全官进店和离开的画面、玻璃门、举报警报、顾客中枪后的状态也同步给客机（之前客机举报时看不到安全官） | `Shotgun.OnClick`、`Arm.Update`、`StoreUIManager.EnterShootingMode`/`ExitShootingMode`/`Shoot`/`StartShootoutSequence`、`AugHelper.OnShootoutLeave`、`InspectionUIManager.OnConfront`、`GenericClientMono.StartArrive`/`StartLeave` |
 | 38 | 关店：任何一方都可以点，先到先得（第 24 条补充） | 两人都同意才关店（用户 2026-11-22 确认） | `StoreShutterButton.EndAndClose` → `PlayerStore.EndDay` |
 | 39 | 出门：选背包和目的地合成一次提议 | 拆成三步：出门投票 → 选背包（先选定的算）→ 目的地投票（用户 2026-11-22 确认） | `StoreDoor.Clicked`、`StoreResponse.ShowAfterhourResponse`、`MapUIManager.Travel` |
 | 37 | 按 F8 手动导出状态 | F8 和它的画面提示只在开发版里有，正式版不编译进去；自动导出在正式版里只写文件不显示（用户 2026-11-22 要求） | `COOP_DEV` 编译符号（Debug 配置定义） |

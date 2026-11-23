@@ -121,6 +121,23 @@ namespace ProbablyStolenTogether
 
         private void Update()
         {
+#if COOP_DEV
+            FrameProbe.BeginFrame();
+            long t0 = FrameProbe.Now();
+            HookSteam();
+            RunTimers();
+            FrameProbe.Add("timers", t0); t0 = FrameProbe.Now();
+            CoopSession.Update();
+            FrameProbe.Add("session", t0); t0 = FrameProbe.Now();
+            Snapshot.Update();
+            Presence.Update();
+            CursorSync.Update();
+            FrameProbe.Add("snapshot/cursor", t0); t0 = FrameProbe.Now();
+            ItemSync.Update();
+            FrameProbe.Add("items", t0); t0 = FrameProbe.Now();
+            StoreFlow.Update();
+            FrameProbe.Add("store", t0);
+#else
             HookSteam();
             RunTimers();
             CoopSession.Update();
@@ -129,6 +146,7 @@ namespace ProbablyStolenTogether
             CursorSync.Update();
             ItemSync.Update();
             StoreFlow.Update();
+#endif
             Votes.Update();
             DisconnectFlow.Update();
             Checksums.Update();
