@@ -4,7 +4,7 @@
   <Name>Probably Stolen Together（双人联机）</Name>
   <Author>AnnieQian1212</Author>
   <ModVersion>0.1.0</ModVersion>
-  <Description>两人联机一起经营当铺：Steam 好友大厅或 IP 直连。Two-player online co-op via Steam friends lobby or direct IP.</Description>
+  <Description>两人联机一起经营当铺（Steam 好友房间）。Two-player online co-op through Steam friends rooms.</Description>
   <GameVersions>
     <Version>0.46D</Version>
   </GameVersions>

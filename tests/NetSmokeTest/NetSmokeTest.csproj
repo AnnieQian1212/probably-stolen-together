@@ -6,6 +6,8 @@
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
     <IsPackable>false</IsPackable>
+    <!-- TcpTransport 只在开发版（COOP_DEV）里编译，这个测试要用它 -->
+    <DefineConstants>$(DefineConstants);COOP_DEV</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\ProbablyStolenTogether\Net\Wire.cs" Link="Mod\Wire.cs" />
