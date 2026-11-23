@@ -19,16 +19,13 @@ btn_close_panel,关闭面板
 
 # ── 联机面板：首页 ──
 main_header,双人联机
-main_intro,和一位好友一起经营当铺。主机读取自己的存档，P2 加入后一起玩。
-main_need_menu,创建和加入房间请回到主菜单进行。
 main_host,创建房间
 main_join_code,房间码加入
 main_join_ip,IP 加入
 
 # ── 联机面板：选存档 ──
 slot_header,第 1 步：选择存档
-slot_intro,主机读取这个存档，两人一起玩。
-slot_none,没有找到存档。请先在单人模式下开始一局游戏。
+slot_none,没有找到存档。
 slot_unnamed,存档
 # {0} 存档名  {1} 天数  {2} 信用点
 slot_label,{0} — 第 {1} 天，{2} 信用点
@@ -38,22 +35,18 @@ transport_header,第 2 步：选择联机方式
 # {0} 存档名
 transport_save,存档：{0}
 ip_header,IP 直连
-ip_desc,适合同一局域网，或者主机做了 TCP 端口转发。
 label_port,端口
 btn_host_ip,用 IP 创建房间
 steam_header,Steam 好友大厅
-steam_desc,好友可以从 Steam 好友列表直接加入，也可以输入房间码。不需要端口转发。
 btn_host_steam,用 Steam 创建房间
 
 # ── 联机面板：IP 加入 ──
 join_header,IP 加入
-join_intro,填写主机告诉你的地址和端口。
 label_address,地址
 btn_connect,连接
 
 # ── 联机面板：房间码加入 ──
 code_header,房间码加入
-code_intro,输入主机给你的房间码。也可以在 Steam 好友列表里右键主机，选"加入游戏"。
 label_room_code,房间码
 btn_join_code,加入
 err_bad_code,房间码不对。
@@ -61,28 +54,23 @@ err_bad_code,房间码不对。
 # ── 联机面板：Steam 房间（主机看到的）──
 # {0} 房间码
 status_room_code,房间码：{0}
-status_invite_hint,让好友在 Steam 好友列表里右键你，选"加入游戏"。或者把房间码发给他。
 btn_copy_code,复制房间码
 btn_open_friends,打开好友列表
 toast_code_copied,房间码已复制
-toast_already_in_session,你已经在联机了，先断开再加入别的房间。
+toast_already_in_session,你已经在联机了
 
 # ── 联机面板：状态页 ──
 status_header,联机状态
 status_not_connected,未联机
-status_local_ips,本机地址（把其中一个告诉 P2）：
+status_local_ips,本机地址：
 # {0} 自己的编号  {1} 主机或客机
 status_me,你：P{0}（{1}）
 # {0} 对方编号  {1} 对方名字  {2} 延迟毫秒
 status_partner,对方：P{0} {1}，延迟 {2} ms
-status_client_note,联机中。你的操作会交给主机执行，联机期间不会写入你的存档。
 btn_close_room,关闭房间
 btn_disconnect,断开
 
-# ── 联机面板：被拒绝时的说明 ──
-reject_game_version_detail,两边的游戏版本不同，请都更新到同一版本。
-reject_mod_version_detail,两边的联机 mod 版本不同。
-reject_mod_list_detail,两边的 mod 不一致。请装好或停用下面的 mod，重启游戏后再连接（本 mod 不会自动传输或安装任何 mod）。
+# ── 联机面板：被拒绝时的细节（原因在状态行里）──
 # {0} 版本
 reject_host_line,主机：{0}
 reject_you_line,你：{0}
@@ -90,7 +78,7 @@ reject_you_line,你：{0}
 mod_version_line,v{0}（协议 {1}）
 # {0} mod 名  {1} 版本
 diff_missing,你缺少：{0} v{1}
-diff_extra,主机没有：{0} v{1}（请停用）
+diff_extra,主机没有：{0} v{1}
 # {0} mod 名  {1} 主机的版本  {2} 你的版本
 diff_version,版本不同：{0}（主机 v{1}，你 v{2}）
 diff_from_workshop,（创意工坊）
@@ -108,7 +96,7 @@ err_ip_list,（读取失败：{0}）
 
 # ── 连接状态（面板和状态条里显示）──
 # {0} 端口
-sess_listen_failed,无法监听端口 {0}，可能被别的程序占用。
+sess_listen_failed,无法监听端口 {0}
 sess_waiting,正在等待 P2 加入（端口 {0}）
 # {0} 地址  {1} 端口
 sess_connecting,正在连接 {0}:{1} …
@@ -118,7 +106,7 @@ sess_checking,已连上，正在校验版本和 mod 列表…
 sess_p2_left,P2 {0} 已断开（{1}），等待重新加入
 # {0} 原因
 sess_host_left,主机已断开（{0}）
-sess_connect_failed,连接失败（{0}）。请检查地址、端口和防火墙。
+sess_connect_failed,连接失败（{0}）
 # {0} 名字  {1} 拒绝原因
 sess_rejected_someone,拒绝了 {0} 的加入：{1}
 # {0} 名字
@@ -146,7 +134,7 @@ lobby_not_coop,这不是联机 mod 的房间
 lobby_error,出错了（{0}）
 
 # ── 拒绝原因（简短）──
-reject_room_full,房间已满（最多 2 人）
+reject_room_full,房间已满
 reject_protocol,联机 mod 的协议版本不同
 reject_mod_version,联机 mod 版本不同
 reject_game_version,游戏版本不同
@@ -214,7 +202,6 @@ toast_vote_busy,还有一个提议没回复
 # ── 出门 ──
 backpack_title,选背包
 backpack_none,不带背包
-choice_first_wins,谁先选就用谁的。
 # {0} 对方名字  {1} 背包
 toast_backpack_chosen,{0} 选了 {1}
 toast_backpack_need_gun,得带一个装着枪的背包
@@ -232,7 +219,7 @@ toast_waiting_ready,等 {0} 准备
 toast_night_running,主机正在结算这一天…
 toast_new_day_sync,新的一天，正在同步…
 toast_receiving_world,正在接收主机的店…
-toast_world_failed,载入主机的店失败，请看日志
+toast_world_failed,载入主机的店失败
 
 # ── 对话和议价 ──
 # {0} 谁  {1} 选项
@@ -269,7 +256,7 @@ wait_header,P2 掉线了，等待重连
 # {0} 秒数
 wait_countdown,还剩 {0} 秒
 btn_stop_waiting,不等了，继续玩
-toast_continue_solo,继续单人玩，P2 之后还能重新加入
+toast_continue_solo,继续单人玩
 toast_host_left_menu,主机断开了，正在回主菜单…
 toast_join_from_menu,回到主菜单再加入
 toast_host_only,这个操作暂时只有主机能做

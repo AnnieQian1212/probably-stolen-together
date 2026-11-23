@@ -21,7 +21,6 @@ namespace ProbablyStolenTogether.UI
             _onPick = onPick;
             var b = ui.CreateWindow(WindowId, title, inStore ? "meta" : "menu", ui.optionUIPrefab).SetCloseOnEscape(false);
             b.AddHeader(title);
-            b.AddLabel(L.T("choice_first_wins"));
             b.AddSpace(6f);
             b.BeginScrollFlexible(160f);
             for (int i = 0; i < ids.Count; i++)

@@ -19,16 +19,13 @@ btn_close_panel,Close panel
 
 # ── Co-op panel: home ──
 main_header,Two-player co-op
-main_intro,Run the shop together with a friend. The host loads one of their saves and P2 joins.
-main_need_menu,Host or join from the main menu.
 main_host,Host a game
 main_join_code,Join with room code
 main_join_ip,Join by IP
 
 # ── Co-op panel: choose a save ──
 slot_header,Step 1: choose a save
-slot_intro,The host loads this save and both of you play it.
-slot_none,No saves found. Start a game in single player first.
+slot_none,No saves found.
 slot_unnamed,Save
 # {0} save name  {1} day  {2} credits
 slot_label,"{0} — day {1}, {2} credits"
@@ -38,22 +35,18 @@ transport_header,Step 2: choose how to connect
 # {0} save name
 transport_save,Save: {0}
 ip_header,Direct IP
-ip_desc,"For the same LAN, or when the host forwards the TCP port."
 label_port,Port
 btn_host_ip,Host via IP
 steam_header,Steam friends lobby
-steam_desc,"Friends can join from their Steam friends list, or with the room code. No port forwarding needed."
 btn_host_steam,Host via Steam
 
 # ── Co-op panel: join by IP ──
 join_header,Join by IP
-join_intro,Enter the address and port the host gave you.
 label_address,Address
 btn_connect,Connect
 
 # ── Co-op panel: join with room code ──
 code_header,Join with room code
-code_intro,"Enter the host's room code. You can also right-click the host in your Steam friends list and pick ""Join Game""."
 label_room_code,Room code
 btn_join_code,Join
 err_bad_code,That room code doesn't look right.
@@ -61,28 +54,23 @@ err_bad_code,That room code doesn't look right.
 # ── Co-op panel: Steam room (host) ──
 # {0} room code
 status_room_code,Room code: {0}
-status_invite_hint,"Ask your friend to right-click you in the Steam friends list and pick ""Join Game"", or send them the room code."
 btn_copy_code,Copy room code
 btn_open_friends,Open friends list
 toast_code_copied,Room code copied
-toast_already_in_session,"You're already in a co-op game. Disconnect first."
+toast_already_in_session,You're already in a co-op game
 
 # ── Co-op panel: status ──
 status_header,Co-op status
 status_not_connected,Not connected
-status_local_ips,This PC's addresses (give one to P2):
+status_local_ips,This PC's addresses:
 # {0} your number  {1} Host or Client
 status_me,You: P{0} ({1})
 # {0} partner number  {1} partner name  {2} ping ms
 status_partner,"Partner: P{0} {1}, {2} ms"
-status_client_note,"Connected. Your actions run on the host, and your own saves are never written while connected."
 btn_close_room,Close room
 btn_disconnect,Disconnect
 
-# ── Co-op panel: why the connection was refused ──
-reject_game_version_detail,Game versions differ; update both to the same version.
-reject_mod_version_detail,The co-op mod versions differ.
-reject_mod_list_detail,"Your mods differ. Install or disable the mods below, restart the game, then reconnect (this mod never transfers or installs mods)."
+# ── Co-op panel: rejection details (the reason is in the status line) ──
 # {0} version
 reject_host_line,Host: {0}
 reject_you_line,You: {0}
@@ -90,7 +78,7 @@ reject_you_line,You: {0}
 mod_version_line,v{0} (protocol {1})
 # {0} mod name  {1} version
 diff_missing,You are missing: {0} v{1}
-diff_extra,Host doesn't have: {0} v{1} (disable it)
+diff_extra,Host doesn't have: {0} v{1}
 # {0} mod name  {1} host version  {2} your version
 diff_version,"Version differs: {0} (host v{1}, you v{2})"
 diff_from_workshop," (Workshop)"
@@ -108,7 +96,7 @@ err_ip_list,(failed: {0})
 
 # ── Connection status ──
 # {0} port
-sess_listen_failed,Cannot listen on port {0}; it may be in use.
+sess_listen_failed,Cannot listen on port {0}
 sess_waiting,Waiting for P2 (port {0})
 # {0} address  {1} port
 sess_connecting,Connecting to {0}:{1}…
@@ -118,7 +106,7 @@ sess_checking,"Connected, checking versions and mods…"
 sess_p2_left,P2 {0} left ({1}); waiting
 # {0} reason
 sess_host_left,Host disconnected ({0})
-sess_connect_failed,"Connection failed ({0}). Check address, port and firewall."
+sess_connect_failed,Connection failed ({0})
 # {0} name  {1} reason
 sess_rejected_someone,Rejected {0}: {1}
 # {0} name
@@ -146,7 +134,7 @@ lobby_not_coop,That isn't a co-op room
 lobby_error,Something went wrong ({0})
 
 # ── Refusal reasons (short) ──
-reject_room_full,Room is full (2 players max)
+reject_room_full,Room is full
 reject_protocol,Co-op protocol version differs
 reject_mod_version,Co-op mod version differs
 reject_game_version,Game version differs
@@ -214,7 +202,6 @@ toast_vote_busy,Another proposal is still waiting
 # ── Going out ──
 backpack_title,Choose a backpack
 backpack_none,No backpack
-choice_first_wins,Whoever picks first decides.
 # {0} partner name  {1} backpack
 toast_backpack_chosen,{0} chose {1}
 toast_backpack_need_gun,You need a backpack with a gun in it
@@ -232,7 +219,7 @@ toast_waiting_ready,Waiting for {0} to be ready
 toast_night_running,The host is wrapping up the day…
 toast_new_day_sync,"New day, syncing…"
 toast_receiving_world,Receiving the host's shop…
-toast_world_failed,Couldn't load the host's shop. See the log.
+toast_world_failed,Couldn't load the host's shop
 
 # ── Dialogue and deals ──
 # {0} who  {1} choice
@@ -269,7 +256,7 @@ wait_header,P2 disconnected. Waiting for them to reconnect.
 # {0} seconds
 wait_countdown,{0} seconds left
 btn_stop_waiting,Stop waiting and keep playing
-toast_continue_solo,Playing solo. P2 can still rejoin.
+toast_continue_solo,Playing solo
 toast_host_left_menu,The host left. Returning to the main menu…
 toast_join_from_menu,Go back to the main menu to join.
 toast_host_only,Only the host can do this for now.

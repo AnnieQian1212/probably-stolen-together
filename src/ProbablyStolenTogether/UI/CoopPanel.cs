@@ -163,13 +163,7 @@ namespace ProbablyStolenTogether.UI
         {
             bool inMenu = SceneManager.GetActiveScene().name == "EmporiumMenu";
             Header(b, L.T("main_header"));
-            b.AddLabel(L.T("main_intro"));
             b.AddSpace(10f);
-            if (!inMenu)
-            {
-                b.AddWarning(L.T("main_need_menu"));
-                b.AddSpace(6f);
-            }
             b.BeginColumn(8f, TextAnchor.UpperCenter);
             Button(b, L.T("main_host"), () => Show(Page.PickSlot), inMenu);
             Button(b, L.T("main_join_code"), () => Show(Page.JoinCode), inMenu);
@@ -181,8 +175,6 @@ namespace ProbablyStolenTogether.UI
         private static void BuildPickSlot(CustomUIBuilder b)
         {
             Header(b, L.T("slot_header"));
-            b.AddLabel(L.T("slot_intro"));
-            b.AddSpace(6f);
             var slots = ListSlots();
             if (slots.Count == 0)
             {
@@ -215,7 +207,6 @@ namespace ProbablyStolenTogether.UI
 
             // Steam 是主要方式，放在前面
             b.AddHeader(L.T("steam_header"));
-            b.AddLabel(L.T("steam_desc"));
             b.BeginRow(0f, TextAnchor.MiddleCenter);
             Button(b, L.T("btn_host_steam"), HostSteam, enabled: SteamLobby.SteamReady);
             b.End();
@@ -223,7 +214,6 @@ namespace ProbablyStolenTogether.UI
 
             b.AddSpace(14f);
             b.AddHeader(L.T("ip_header"));
-            b.AddLabel(L.T("ip_desc"));
             LabeledInput(b, L.T("label_port"), _portText, v => _portText = v, 160f);
             b.BeginRow(0f, TextAnchor.MiddleCenter);
             Button(b, L.T("btn_host_ip"), HostIp);
@@ -235,8 +225,6 @@ namespace ProbablyStolenTogether.UI
         private static void BuildJoinIp(CustomUIBuilder b)
         {
             Header(b, L.T("join_header"));
-            b.AddLabel(L.T("join_intro"));
-            b.AddSpace(6f);
             LabeledInput(b, L.T("label_address"), _addressText, v => _addressText = v, 320f);
             LabeledInput(b, L.T("label_port"), _portText, v => _portText = v, 160f);
             b.AddSpace(8f);
@@ -249,8 +237,6 @@ namespace ProbablyStolenTogether.UI
         private static void BuildJoinCode(CustomUIBuilder b)
         {
             Header(b, L.T("code_header"));
-            b.AddLabel(L.T("code_intro"));
-            b.AddSpace(6f);
             LabeledInput(b, L.T("label_room_code"), _codeText, v => _codeText = v, 260f);
             b.AddSpace(8f);
             b.BeginRow(0f, TextAnchor.MiddleCenter);
@@ -274,7 +260,6 @@ namespace ProbablyStolenTogether.UI
             {
                 b.AddSpace(8f);
                 b.AddHeader(L.T("status_room_code", CoopSession.RoomCode));
-                b.AddLabel(L.T("status_invite_hint"));
                 b.BeginRow(12f, TextAnchor.MiddleCenter);
                 Button(b, L.T("btn_copy_code"), CopyRoomCode);
                 Button(b, L.T("btn_open_friends"), OpenFriendsList);
@@ -297,12 +282,6 @@ namespace ProbablyStolenTogether.UI
                     CoopSession.IsHost ? L.T("hud_role_host") : L.T("hud_role_client")));
             b.AddLabel(_shownPartner, "partner");
 
-            if (CoopSession.IsConnected && CoopSession.IsClient)
-            {
-                b.AddSpace(6f);
-                b.AddLabel(L.T("status_client_note"));
-            }
-
             var reject = CoopSession.LastReject;
             if (reject != null) BuildReject(b, reject);
 
@@ -316,24 +295,22 @@ namespace ProbablyStolenTogether.UI
                     (L.T("btn_close_panel"), Close));
         }
 
+        /// <summary>被拒绝时的细节（拒绝原因本身在上面的状态行里）。</summary>
         private static void BuildReject(CustomUIBuilder b, RejectInfo reject)
         {
             b.AddSpace(8f);
             switch (reject.Reason)
             {
                 case RejectReason.GameVersionMismatch:
-                    b.AddWarning(L.T("reject_game_version_detail"));
                     b.AddLabel(L.T("reject_host_line", reject.Host.GameText));
                     b.AddLabel(L.T("reject_you_line", reject.Local.GameText));
                     break;
                 case RejectReason.ModVersionMismatch:
                 case RejectReason.ProtocolMismatch:
-                    b.AddWarning(L.T("reject_mod_version_detail"));
                     b.AddLabel(L.T("reject_host_line", L.T("mod_version_line", reject.Host.ModVersion, reject.Host.ProtocolVersion)));
                     b.AddLabel(L.T("reject_you_line", L.T("mod_version_line", reject.Local.ModVersion, reject.Local.ProtocolVersion)));
                     break;
                 case RejectReason.ModListMismatch:
-                    b.AddWarning(L.T("reject_mod_list_detail"));
                     b.BeginScrollFlexible(160f);
                     foreach (var d in reject.ModDiffs) BuildDiffRow(b, d);
                     b.End();
