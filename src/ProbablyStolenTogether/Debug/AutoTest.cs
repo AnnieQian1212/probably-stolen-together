@@ -85,6 +85,11 @@ namespace ProbablyStolenTogether.Debugging
         {
             yield return Wait(() => MainMenuUIController.Instance != null, 60f);
             yield return Delay(3f);
+            // 选存档那一页摆 8 秒（开窗口测试时给人看存档列表的格式），能建出来就算通过
+            UI.CoopPanel.DevShowPickSlot();
+            Record("联机面板的选存档页能打开", UI.CoopPanel.IsOpen, UI.CoopPanel.IsOpen ? "已打开" : "没打开");
+            yield return Delay(8f);
+            UI.CoopPanel.Close();
             Log($"开房间（端口 {Port}）并读档槽位 {Slot}");
             if (!CoopSession.HostIp(Port)) { Record("开房间", false, CoopSession.StatusDetail); yield return Finish(); yield break; }
             NewGameData.Instance.saveSlot = Slot;

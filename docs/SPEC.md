@@ -23,7 +23,7 @@
 ## 1. 网络
 
 - 网络层抽象成接口 `ITransport`，有两个实现：
-  - **IP 直连（TCP）**：默认端口 7777，可以改。用 .NET 的 Socket，在主线程非阻塞收发（原定 LiteNetLib，因为它要开后台线程而且要单独打包，不符合官方 mod 的限制）。
+  - **IP 直连（TCP）**：~~玩家可用~~ 只留在开发版里给自动测试用（第 52 条）。用 .NET 的 Socket，在主线程非阻塞收发（原定 LiteNetLib，因为它要开后台线程而且要单独打包，不符合官方 mod 的限制）。
   - **Steam**：仅好友可见的 Steam 大厅 + Steam P2P（`SteamNetworking.SendP2PPacket/ReadP2PPacket`，允许中转），异地、不同网络之间不需要端口转发。这是玩家的主要联机方式，优先级高。原定的 `SteamNetworkingSockets` 收消息必须用 `Marshal`，会被游戏的扫描器归为 `native` 能力，所以改用这套直接收发字节数组的接口，它同样走 Steam 中转网络。
 - 消息协议带版本号，所有消息类型集中在一个文件里定义。
 - 网络事件在主线程轮询，不开后台线程，不阻塞主线程（游戏有 `StallWatchdog`，主线程卡超过 5 秒会被记录）。
@@ -33,8 +33,7 @@
 ## 2. 联机入口
 
 - 主菜单加一个"联机"按钮。按钮是复制主菜单现有按钮做的，面板用游戏自带的 `CustomUIManager` 窗口。面板里有：
-  - **创建房间**：先选存档，再选用 IP 还是 Steam。
-  - **IP 加入**：输入地址和端口。
+  - **创建房间**：选存档后直接建 Steam 房间（第 52 条）。存档列表的格式照游戏自己的读档界面。
   - **邀请 Steam 好友**：本 mod 自己就是官方 mod，加载后 `ModSteamGuard` 一定处于开启状态，邀请接口总是被拦截。所以"邀请好友"按钮打开 Steam 好友列表（`ActivateGameOverlay("friends")`），好友在好友列表里右键你 → 加入游戏；同时显示房间码（大厅 ID），好友可以在联机面板里输入房间码加入。绝不调用被拦截的接口。（Q1 已确认的降级方案，现在成为唯一方案）
   - **从 Steam 好友列表"加入游戏"**：主机创建大厅后设置 rich presence（`connect` 字段）。好友在 Steam 好友列表里点"加入游戏"时：游戏已开着就收到 `GameRichPresenceJoinRequested_t` 或 `GameLobbyJoinRequested_t`；游戏没开则 Steam 会带着命令行参数启动游戏，mod 启动时解析这个参数。
 - 玩家名用 Steam 昵称（`SteamFriends.GetPersonaName`）。
@@ -239,8 +238,10 @@
 | 45 | （未提）客机加入时正在玩单人 | 只能在主菜单加入（从好友列表点"加入游戏"时如果在店里，会提示回主菜单），免得没存档的单人进度被主机的店覆盖 | 加入后客机会载入主机的店铺场景 |
 | 46 | （未提）客机开枪、当面质问顾客 | ~~v0.1 这两个操作只有主机能做，客机点了会提示~~ 已由第 49 条取代 | 这两个流程依赖主机本地的界面状态（射击模式、鉴定面板），转成请求要更多工作 |
 | 49 | 客机开枪、当面质问（第 23、46 条） | 补上（用户 2026-11-23 确认）。举枪是整个店的状态：谁举枪两边都进入瞄准画面，谁都可以开枪或放下，先到先得，主机执行。质问：客机在自己的检查面板上勾好瑕疵，把"哪件东西、勾了哪几项"发给主机执行，对话和物品变化照常同步。安全官进店和离开的画面、玻璃门、举报警报、顾客中枪后的状态也同步给客机（之前客机举报时看不到安全官） | `Shotgun.OnClick`、`Arm.Update`、`StoreUIManager.EnterShootingMode`/`ExitShootingMode`/`Shoot`/`StartShootoutSequence`、`AugHelper.OnShootoutLeave`、`InspectionUIManager.OnConfront`、`GenericClientMono.StartArrive`/`StartLeave` |
-| 50 | 对方在哪里、在看什么、拿着什么（第 4、11、42、43 条） | 都不显示（用户 2026-11-23 要求："不需要显示对方在做什么"）。左上角只显示联机的两个人和延迟毫秒数（不标"你"，不写"延迟"两个字），按 F6 隐藏或显示（记在设置里）；隐藏后延迟连续 6 秒超过 200ms 仍会提示。对方光标的名字牌只有名字。F7 面板里有"你：P1（主机）"和对方名字、延迟 | `UI/Overlay.cs`、`Config.ShowHud`/`HudKey`、`CoopSession.Laggy` |
+| 50 | 对方在哪里、在看什么、拿着什么（第 4、11、42、43 条） | 都不显示（用户 2026-11-23 要求："不需要显示对方在做什么"）。左上角只显示联机的两个人和延迟毫秒数（不标"你"，不写"延迟"两个字），按 F6 隐藏或显示（记在设置里）；隐藏后延迟连续 6 秒超过 200ms 仍会提示。对方光标的名字牌只有名字。联机面板的状态页里有"你：P1（主机）"和对方名字、延迟 | `UI/Overlay.cs`、`Config.ShowHud`/`HudKey`、`CoopSession.Laggy` |
 | 51 | （未提）界面上的说明文字 | 全部删除（用户 2026-11-23 要求）：联机面板各页的介绍和提示句、选背包窗口的"谁先选就用谁的"、被拒绝页面的说明段、客机状态页的说明；状态和出错提示只留结果和原因，去掉"请检查……""先断开……"这类建议 | `UI/CoopPanel.cs`、`UI/ChoiceWindow.cs`、`Localization/*.csv` |
+| 52 | IP 直连 / IP 加入（第 1、2 节） | 从玩家能用的版本里删掉（用户 2026-11-23："现在没有谁用这个功能了，就算在同一个 WIFI 下面也走 steam 房间"）。创建房间改成选完存档直接建 Steam 房间，去掉"选择联机方式"那一页；模组设置里的端口和上次地址、状态页的本机地址一起删。`TcpTransport` 和 `CoopSession.HostIp`/`JoinIp` 只在开发版（`COOP_DEV`）里编译，给同一台电脑上的自动测试用（两个实例同一个 Steam 账号，Steam 房间连不了自己）。Steam 收发包也算 network 权限，所以开发者审核照旧需要 | `UI/CoopPanel.cs`、`Net/CoopSession.cs`、`Net/TcpTransport.cs`、`Config.cs` |
+| 53 | （未提）F7 在游戏里打开联机面板 | 删掉（用户 2026-11-23 要求）。联机面板只能从主菜单"联机"按钮打开；进店后看不到房间码和"复制房间码""打开好友列表"按钮，好友从 Steam 好友列表"加入游戏"进来；要结束联机就回主菜单 | `CoopRunner.cs`、`Config.cs` |
 | 38 | 关店：任何一方都可以点，先到先得（第 24 条补充） | 两人都同意才关店（用户 2026-11-22 确认） | `StoreShutterButton.EndAndClose` → `PlayerStore.EndDay` |
 | 39 | 出门：选背包和目的地合成一次提议 | 拆成三步：出门投票 → 选背包（先选定的算）→ 目的地投票（用户 2026-11-22 确认） | `StoreDoor.Clicked`、`StoreResponse.ShowAfterhourResponse`、`MapUIManager.Travel` |
 | 37 | 按 F8 手动导出状态 | F8 和它的画面提示只在开发版里有，正式版不编译进去；自动导出在正式版里只写文件不显示（用户 2026-11-22 要求） | `COOP_DEV` 编译符号（Debug 配置定义） |

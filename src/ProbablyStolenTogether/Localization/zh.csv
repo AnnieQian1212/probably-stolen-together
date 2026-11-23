@@ -21,29 +21,11 @@ btn_close_panel,关闭面板
 main_header,双人联机
 main_host,创建房间
 main_join_code,房间码加入
-main_join_ip,IP 加入
 
 # ── 联机面板：选存档 ──
-slot_header,第 1 步：选择存档
+slot_header,选择存档
 slot_none,没有找到存档。
 slot_unnamed,存档
-# {0} 存档名  {1} 天数  {2} 信用点
-slot_label,{0} — 第 {1} 天，{2} 信用点
-
-# ── 联机面板：选联机方式 ──
-transport_header,第 2 步：选择联机方式
-# {0} 存档名
-transport_save,存档：{0}
-ip_header,IP 直连
-label_port,端口
-btn_host_ip,用 IP 创建房间
-steam_header,Steam 好友大厅
-btn_host_steam,用 Steam 创建房间
-
-# ── 联机面板：IP 加入 ──
-join_header,IP 加入
-label_address,地址
-btn_connect,连接
 
 # ── 联机面板：房间码加入 ──
 code_header,房间码加入
@@ -62,7 +44,6 @@ toast_already_in_session,你已经在联机了
 # ── 联机面板：状态页 ──
 status_header,联机状态
 status_not_connected,未联机
-status_local_ips,本机地址：
 # {0} 自己的编号  {1} 主机或客机
 status_me,你：P{0}（{1}）
 # {0} 对方编号  {1} 对方名字  {2} 延迟毫秒
@@ -86,13 +67,10 @@ diff_from_local,（本地）
 btn_workshop,工坊页面
 
 # ── 联机面板：错误提示 ──
-err_port_range,端口要在 1024 到 65535 之间。
-err_need_address,请填写主机地址。
 # {0} 错误信息
 err_load_failed,读档失败：{0}
 # {0} 网址
 err_overlay,Steam 叠加层不可用，请手动打开：{0}
-err_ip_list,（读取失败：{0}）
 
 # ── 连接状态（面板和状态条里显示）──
 # {0} 端口
@@ -168,10 +146,7 @@ hud_role_host,主机
 hud_role_client,客机
 
 # ── 模组设置里的选项名 ──
-cfg_port,IP 直连端口（TCP）
-cfg_last_address,上次加入的地址
 cfg_cursor_rate,光标每秒同步次数
-cfg_panel_key,打开联机面板
 cfg_hud_key,隐藏/显示左上角联机信息
 cfg_show_hud,显示左上角联机信息
 cfg_dump_key,导出联机状态（开发版）

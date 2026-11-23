@@ -21,29 +21,11 @@ btn_close_panel,Close panel
 main_header,Two-player co-op
 main_host,Host a game
 main_join_code,Join with room code
-main_join_ip,Join by IP
 
 # ── Co-op panel: choose a save ──
-slot_header,Step 1: choose a save
+slot_header,Choose a save
 slot_none,No saves found.
 slot_unnamed,Save
-# {0} save name  {1} day  {2} credits
-slot_label,"{0} — day {1}, {2} credits"
-
-# ── Co-op panel: choose a connection ──
-transport_header,Step 2: choose how to connect
-# {0} save name
-transport_save,Save: {0}
-ip_header,Direct IP
-label_port,Port
-btn_host_ip,Host via IP
-steam_header,Steam friends lobby
-btn_host_steam,Host via Steam
-
-# ── Co-op panel: join by IP ──
-join_header,Join by IP
-label_address,Address
-btn_connect,Connect
 
 # ── Co-op panel: join with room code ──
 code_header,Join with room code
@@ -62,7 +44,6 @@ toast_already_in_session,You're already in a co-op game
 # ── Co-op panel: status ──
 status_header,Co-op status
 status_not_connected,Not connected
-status_local_ips,This PC's addresses:
 # {0} your number  {1} Host or Client
 status_me,You: P{0} ({1})
 # {0} partner number  {1} partner name  {2} ping ms
@@ -86,13 +67,10 @@ diff_from_local," (local)"
 btn_workshop,Workshop
 
 # ── Co-op panel: errors ──
-err_port_range,Port must be between 1024 and 65535.
-err_need_address,Enter the host address.
 # {0} error message
 err_load_failed,Load failed: {0}
 # {0} URL
 err_overlay,Steam overlay unavailable; open manually: {0}
-err_ip_list,(failed: {0})
 
 # ── Connection status ──
 # {0} port
@@ -168,10 +146,7 @@ hud_role_host,Host
 hud_role_client,Client
 
 # ── Mod settings labels ──
-cfg_port,Direct IP port (TCP)
-cfg_last_address,Last join address
 cfg_cursor_rate,Cursor updates per second
-cfg_panel_key,Open co-op panel
 cfg_hud_key,Hide/show top-left co-op info
 cfg_show_hud,Show top-left co-op info
 cfg_dump_key,Dump co-op state (dev build)

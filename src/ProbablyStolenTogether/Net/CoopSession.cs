@@ -103,6 +103,9 @@ namespace ProbablyStolenTogether.Net
 
         // ───────────── 开始 / 结束 ─────────────
 
+#if COOP_DEV
+        // IP 直连只留在开发版里给自动测试用：同一台电脑上的两个测试实例用的是同一个 Steam 账号，
+        // Steam 房间连不了自己。正式版只有 Steam 房间（用户 2026-11-23 决定删掉 IP 加入）。
         public static bool HostIp(int port)
         {
             if (IsActive) Leave("restart");
@@ -134,6 +137,7 @@ namespace ProbablyStolenTogether.Net
             }
             return true;
         }
+#endif
 
         // ───────────── Steam ─────────────
 

@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using ProbablyStolenTogether.Net;
 using Steamworks;
 using UnityEngine;
@@ -17,7 +15,7 @@ namespace ProbablyStolenTogether.UI
     /// </summary>
     internal static class CoopPanel
     {
-        private enum Page { Main, PickSlot, PickTransport, JoinIp, JoinCode, Status }
+        private enum Page { Main, PickSlot, JoinCode, Status }
 
         private const string WindowId = "probably_stolen_together:coop";
         private const float ButtonWidth = 260f;
@@ -25,13 +23,8 @@ namespace ProbablyStolenTogether.UI
         private static CustomUIWindow _window;
         private static Page _page = Page.Main;
         private static bool _rebuilding;
-        private static int _pickedSlot = -1;
-        private static string _pickedSlotName = "";
-        private static string _portText = "";
-        private static string _addressText = "";
         private static string _codeText = "";
         private static string _statusError;
-        private static List<string> _localIps;
         private static SessionState _builtState;
         private static string _builtRoomCode = "";
         private static string _shownStatus, _shownPartner;
@@ -41,9 +34,6 @@ namespace ProbablyStolenTogether.UI
         public static void Open()
         {
             _statusError = null;
-            _portText = Config.Port.Value.ToString();
-            _addressText = Config.LastJoinAddress.Value;
-            _localIps = null;
             bool showStatus = CoopSession.IsActive || CoopSession.State == SessionState.Rejected || CoopSession.State == SessionState.Failed;
             Show(showStatus ? Page.Status : Page.Main);
         }
@@ -54,10 +44,14 @@ namespace ProbablyStolenTogether.UI
             _window = null;
         }
 
-        public static void Toggle()
+#if COOP_DEV
+        /// <summary>自动测试用：直接打开选存档那一页（开窗口测试时给人看格式）。</summary>
+        internal static void DevShowPickSlot()
         {
-            if (IsOpen) Close(); else Open();
+            Open();
+            Show(Page.PickSlot);
         }
+#endif
 
         /// <summary>每帧：状态页上的文字跟着会话状态刷新，状态类型变了就整页重建。</summary>
         public static void Update()
@@ -106,8 +100,6 @@ namespace ProbablyStolenTogether.UI
             {
                 case Page.Main: BuildMain(b); break;
                 case Page.PickSlot: BuildPickSlot(b); break;
-                case Page.PickTransport: BuildPickTransport(b); break;
-                case Page.JoinIp: BuildJoinIp(b); break;
                 case Page.JoinCode: BuildJoinCode(b); break;
                 case Page.Status: BuildStatus(b); break;
             }
@@ -167,7 +159,6 @@ namespace ProbablyStolenTogether.UI
             b.BeginColumn(8f, TextAnchor.UpperCenter);
             Button(b, L.T("main_host"), () => Show(Page.PickSlot), inMenu);
             Button(b, L.T("main_join_code"), () => Show(Page.JoinCode), inMenu);
-            Button(b, L.T("main_join_ip"), () => Show(Page.JoinIp), inMenu);
             b.End();
             BottomRow(b, (L.T("btn_close"), Close));
         }
@@ -175,7 +166,9 @@ namespace ProbablyStolenTogether.UI
         private static void BuildPickSlot(CustomUIBuilder b)
         {
             Header(b, L.T("slot_header"));
-            var slots = ListSlots();
+            // 选好存档就直接建 Steam 房间（联机只走 Steam，用户 2026-11-23 决定删掉 IP 直连）
+            if (!SteamLobby.SteamReady) b.AddWarning(L.T("sess_steam_unavailable"));
+            var slots = ListSlotIds();
             if (slots.Count == 0)
             {
                 b.AddWarning(L.T("slot_none"));
@@ -183,55 +176,88 @@ namespace ProbablyStolenTogether.UI
             else
             {
                 b.BeginScrollFlexible(200f);
-                foreach (var (id, label) in slots)
-                {
-                    int slot = id;
-                    string name = label;
-                    b.AddButton(label, () =>
-                    {
-                        _pickedSlot = slot;
-                        _pickedSlotName = name;
-                        Show(Page.PickTransport);
-                    });
-                }
+                foreach (int id in slots) SlotRow(b, id);
                 b.End();
             }
             BottomRow(b, (L.T("btn_back"), () => Show(Page.Main)));
         }
 
-        private static void BuildPickTransport(CustomUIBuilder b)
+        /// <summary>
+        /// 一个存档一行，内容和格式照游戏自己的读档界面（LoadGameUI 的存档条）：
+        /// 开局图标、存档名、"第 X 天 | ₵信用点"、存档时间、版本，右边是游戏自己的"读取"按钮。文字和颜色都用游戏的。
+        /// </summary>
+        private static void SlotRow(CustomUIBuilder b, int slot)
         {
-            Header(b, L.T("transport_header"));
-            b.AddLabel(L.T("transport_save", _pickedSlotName));
-            b.AddSpace(10f);
+            SavePreviewData p = null;
+            try { p = SaveUIManager.GetPreview(slot); } catch (Exception e) { CoopLog.Warn($"读取存档 {slot} 的预览失败: {e.Message}"); }
+            string name = p != null ? p.GetDisplayName() : $"{L.T("slot_unnamed")} #{slot}";
+            Action pick = () => HostSteam(slot);
 
-            // Steam 是主要方式，放在前面
-            b.AddHeader(L.T("steam_header"));
-            b.BeginRow(0f, TextAnchor.MiddleCenter);
-            Button(b, L.T("btn_host_steam"), HostSteam, enabled: SteamLobby.SteamReady);
+            b.BeginPanel(-1f, -1f, TextAnchor.MiddleLeft, 8f, 0f);
+            b.BeginRow(12f, TextAnchor.MiddleLeft);
+            Sprite icon = p != null ? SlotIcon(p) : null;
+            if (icon != null) b.AddImage(icon, 38f, 38f);
+
+            b.BeginColumn(2f, TextAnchor.MiddleLeft);
+            b.AddHeader(name);
+            b.Last.SetTextColor(NewGameStyle.LOAD_TITLE_COLOR);
+            if (p != null)
+            {
+                b.AddLabel(SlotDayAndMoney(p));
+                b.Last.SetTextColor(NewGameStyle.LOAD_INFO_COLOR);
+            }
             b.End();
-            if (!SteamLobby.SteamReady) b.AddWarning(L.T("sess_steam_unavailable"));
 
-            b.AddSpace(14f);
-            b.AddHeader(L.T("ip_header"));
-            LabeledInput(b, L.T("label_port"), _portText, v => _portText = v, 160f);
-            b.BeginRow(0f, TextAnchor.MiddleCenter);
-            Button(b, L.T("btn_host_ip"), HostIp);
+            b.AddFlexibleSpace();
+            if (p != null)
+            {
+                b.BeginColumn(2f, TextAnchor.MiddleRight);
+                b.AddLabel(p.lastSaveDateTime.ToString("dd/MM/yyyy - HH:mm:ss"));
+                b.Last.SetTextColor(NewGameStyle.LOAD_DATE_COLOR);
+                b.AddLabel(SlotVersion(p));
+                b.Last.SetTextColor(NewGameStyle.LOAD_VERSION_COLOR);
+                b.End();
+            }
+            b.AddButton(SlotLoadLabel(), pick);
+            b.Last.SetFixedWidth(160f);
+            if (!SteamLobby.SteamReady) b.Last.SetInteractable(false);
             b.End();
-
-            BottomRow(b, (L.T("btn_back"), () => Show(Page.PickSlot)));
+            b.End();
         }
 
-        private static void BuildJoinIp(CustomUIBuilder b)
+        // 下面几个和 LoadGameUI 里的写法一样；游戏的文字表出错时退回简单写法，不让整页建不出来
+        private static string SlotDayAndMoney(SavePreviewData p)
         {
-            Header(b, L.T("join_header"));
-            LabeledInput(b, L.T("label_address"), _addressText, v => _addressText = v, 320f);
-            LabeledInput(b, L.T("label_port"), _portText, v => _portText = v, 160f);
-            b.AddSpace(8f);
-            b.BeginRow(0f, TextAnchor.MiddleCenter);
-            Button(b, L.T("btn_connect"), JoinIp);
-            b.End();
-            BottomRow(b, (L.T("btn_back"), () => Show(Page.Main)));
+            try { return LocHelper.GetLocalizedMechanic("mech_day_label", p.dayCount) + " | " + LocHelper.GetLocalizedUI("network_ui_cost", p.credit); }
+            catch { return $"{p.dayCount} | {p.credit}"; }
+        }
+
+        private static string SlotVersion(SavePreviewData p)
+        {
+            try { return LocHelper.GetLocalizedOrDefault("MainMenu", "load_version", "Version: {0}", p.version); }
+            catch { return p.version ?? ""; }
+        }
+
+        private static string SlotLoadLabel()
+        {
+            try { return LocHelper.GetLocalizedMainMenu("load_button"); }
+            catch { return "Load"; }
+        }
+
+        private static Sprite SlotIcon(SavePreviewData p)
+        {
+            try
+            {
+                Sprite sprite = IconProvider.Instance != null ? IconProvider.Instance.GetIcon(p.startType, p.startScenarioId) : null;
+                if (sprite == null && p.startType == NewGameData.StartType.MODDED)
+                {
+                    var scenario = StartingScenario.Get(p.startScenarioId);
+                    if (scenario != null && !string.IsNullOrEmpty(scenario.iconKey) && CustomUIManager.Instance != null)
+                        sprite = CustomUIManager.Instance.GetSprite(scenario.iconKey);
+                }
+                return sprite;
+            }
+            catch { return null; }
         }
 
         private static void BuildJoinCode(CustomUIBuilder b)
@@ -264,14 +290,6 @@ namespace ProbablyStolenTogether.UI
                 Button(b, L.T("btn_copy_code"), CopyRoomCode);
                 Button(b, L.T("btn_open_friends"), OpenFriendsList);
                 b.End();
-            }
-
-            if (CoopSession.IsHost && !CoopSession.IsSteam)
-            {
-                b.AddSpace(8f);
-                if (_localIps == null) _localIps = LocalIPv4();
-                b.AddLabel(L.T("status_local_ips"));
-                foreach (var ip in _localIps) b.AddLabel($"    {ip} : {Config.Port.Value}");
             }
 
             _shownPartner = PartnerText();
@@ -362,30 +380,9 @@ namespace ProbablyStolenTogether.UI
 
         // ───────────── 动作 ─────────────
 
-        private static bool TryParsePort(out int port)
-        {
-            if (int.TryParse((_portText ?? "").Trim(), out port) && port >= 1024 && port <= 65535) return true;
-            _statusError = L.T("err_port_range");
-            return false;
-        }
-
-        private static void HostIp()
+        private static void HostSteam(int slot)
         {
             _statusError = null;
-            if (!TryParsePort(out int port)) { Show(Page.Status); return; }
-            Config.Port.Set(port);
-            if (CoopSession.HostIp(port) && LoadSlot(_pickedSlot))
-            {
-                Close();
-                return;
-            }
-            Show(Page.Status);
-        }
-
-        private static void HostSteam()
-        {
-            _statusError = null;
-            int slot = _pickedSlot;
             // 大厅建好后才读档进店；建大厅期间面板显示"正在创建"
             CoopSession.HostSteam(() =>
             {
@@ -419,41 +416,15 @@ namespace ProbablyStolenTogether.UI
             catch (Exception e) { CoopLog.Warn("打开 Steam 好友列表失败: " + e.Message); }
         }
 
-        private static void JoinIp()
+        /// <summary>存档列表，顺序和游戏的读档界面一样（最近存的在前）。</summary>
+        private static List<int> ListSlotIds()
         {
-            _statusError = null;
-            string addr = (_addressText ?? "").Trim();
-            if (addr.Length == 0)
-            {
-                _statusError = L.T("err_need_address");
-                Show(Page.Status);
-                return;
-            }
-            if (!TryParsePort(out int port)) { Show(Page.Status); return; }
-            Config.LastJoinAddress.Set(addr);
-            Config.Port.Set(port);
-            CoopSession.JoinIp(addr, port);
-            Show(Page.Status);
-        }
-
-        private static List<(int id, string label)> ListSlots()
-        {
-            var list = new List<(int, string)>();
-            try
-            {
-                foreach (int id in SaveUIManager.GetOrderedSlotIds())
-                {
-                    var p = SaveUIManager.GetPreview(id);
-                    string name = p != null ? p.GetDisplayName() : L.T("slot_unnamed");
-                    string label = p != null ? L.T("slot_label", name, p.dayCount, p.credit) : $"{name} #{id}";
-                    list.Add((id, label));
-                }
-            }
+            try { return SaveUIManager.GetOrderedSlotIds().ToList(); }
             catch (Exception e)
             {
                 CoopLog.Error("读取存档列表失败: " + e);
+                return new List<int>();
             }
-            return list;
         }
 
         /// <summary>
@@ -497,27 +468,6 @@ namespace ProbablyStolenTogether.UI
             // 官方 mod 不能自己开浏览器（带计算参数的 OpenURL 会被扫描器标记），叠加层不可用时只显示链接
             _statusError = L.T("err_overlay", url);
             Show(Page.Status);
-        }
-
-        private static List<string> LocalIPv4()
-        {
-            var list = new List<string>();
-            try
-            {
-                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-                {
-                    if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                    foreach (var addr in ni.GetIPProperties().UnicastAddresses)
-                        if (addr.Address.AddressFamily == AddressFamily.InterNetwork)
-                            list.Add($"{addr.Address}  ({ni.Name})");
-                }
-            }
-            catch (Exception e)
-            {
-                list.Add(L.T("err_ip_list", e.Message));
-            }
-            if (list.Count == 0) list.Add("127.0.0.1");
-            return list.Distinct().ToList();
         }
     }
 }

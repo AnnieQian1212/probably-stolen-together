@@ -1,3 +1,5 @@
+#if COOP_DEV
+// 只在开发版里编译：自动测试用本机 IP 直连（见 CoopSession.HostIp）。正式版只有 Steam 房间。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -296,3 +298,4 @@ namespace ProbablyStolenTogether.Net
         }
     }
 }
+#endif

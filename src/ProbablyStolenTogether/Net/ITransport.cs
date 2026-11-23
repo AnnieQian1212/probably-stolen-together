@@ -11,7 +11,7 @@ namespace ProbablyStolenTogether.Net
     }
 
     /// <summary>
-    /// 网络层接口。实现：<see cref="TcpTransport"/>（IP 直连），SteamTransport（阶段 2）。
+    /// 网络层接口。实现：SteamP2PTransport（Steam 房间）；开发版另有 TcpTransport（本机 IP 直连，只给自动测试用）。
     /// 所有事件都在主线程的 <see cref="Poll"/> 里触发。
     /// </summary>
     public interface ITransport

@@ -29,8 +29,8 @@
 
 ## 游戏内
 
-- 主菜单"联机"按钮：创建房间、IP 加入
-- F7：打开联机面板（查看状态、本机 IP、断开）
+- 主菜单"联机"按钮：创建房间、房间码加入
+- F6：隐藏/显示左上角的联机信息
 - F8（仅开发版）：导出当前状态到 `LocalLow\Questing Goose Studio\Probably Stolen\ModData\probably_stolen_together\dumps\`
 - 日志：同一目录下的 `Player.log`，搜索 `[Coop]`
-- 按键和端口可以在"模组"菜单里本 mod 的设置中改
+- 按键可以在"模组"菜单里本 mod 的设置中改
