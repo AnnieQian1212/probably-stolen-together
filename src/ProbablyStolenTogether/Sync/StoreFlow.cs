@@ -1,0 +1,787 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HarmonyLib;
+using ProbablyStolenTogether.Net;
+using UnityEngine;
+
+namespace ProbablyStolenTogether.Sync
+{
+    /// <summary>
+    /// 店铺流程：营业阶段/天数/金钱、开关店、按铃、顾客和对话、议价、结算和换日、出门。
+    /// 原则：客机的操作都变成请求，由主机调用游戏自己的方法执行；客机按主机广播的结果更新画面（同样调用游戏自己的显示方法）。
+    /// </summary>
+    internal static partial class StoreFlow
+    {
+        public static void Init()
+        {
+            CoopSession.On(MsgType.Request, m => { if (CoopSession.IsHost) HostDispatch((RequestMsg)m); });
+            CoopSession.On(MsgType.Event, m => OnEvent((EventMsg)m));
+            CoopSession.On(MsgType.StoreState, m => ClientApplyState((StoreStateMsg)m));
+            CoopSession.On(MsgType.Customer, m => ClientApplyCustomer((CustomerMsg)m));
+            CoopSession.On(MsgType.DialogueLine, m => ClientApplyLine((DialogueLineMsg)m));
+            CoopSession.On(MsgType.DialogueControl, m => ClientApplyDialogueControl((DialogueControlMsg)m));
+            CoopSession.On(MsgType.DayFlow, m => ClientApplyDayFlow((DayFlowMsg)m));
+            CoopSession.RemoteLeft += _ =>
+            {
+                _negotiationOwner = 0;
+                _readyP1 = _readyP2 = false;
+                _nightPending = false;
+            };
+        }
+
+        public static void Update()
+        {
+            if (CoopWorld.HostActive) HostBroadcastState();
+            if (CoopWorld.ClientActive) ClientRefreshTablet();
+        }
+
+        /// <summary>客机刚载入快照：把当前的阶段、顾客、对话都发一遍。</summary>
+        public static void OnRemoteWorldReady()
+        {
+            _lastState = null;
+            _negotiationOwner = 0;
+            _readyP1 = _readyP2 = false;
+            HostBroadcastState();
+            var current = PlayerStore.Instance.currentClientInstance;
+            if (current != null) SendCustomer(current, present: true);
+            BroadcastBargainState();
+        }
+
+        // ═════════════ 1. 营业阶段、天数、金钱 ═════════════
+
+        private static StoreStateMsg _lastState;
+        private static float _nextStateSend;
+
+        private static StoreStateMsg CaptureState()
+        {
+            var s = PlayerStore.Instance;
+            var map = MapUIManager.Instance;
+            return new StoreStateMsg
+            {
+                Phase = (byte)s.storeState,
+                Day = StoreStation.Instance.dayCounter,
+                Cash = s.playerCash,
+                FoodStamps = s.commissaryData != null ? s.commissaryData.redeemedCredit : 0,
+                VisitsLeft = s.visitLeftTonight,
+                Outside = map != null && map.IsOutside,
+                LocationId = map != null && map.Current != null ? map.Current.Id : "",
+            };
+        }
+
+        private static bool Same(StoreStateMsg a, StoreStateMsg b) =>
+            a != null && b != null && a.Phase == b.Phase && a.Day == b.Day && a.Cash == b.Cash && a.FoodStamps == b.FoodStamps
+            && a.VisitsLeft == b.VisitsLeft && a.Outside == b.Outside && a.LocationId == b.LocationId;
+
+        private static void HostBroadcastState()
+        {
+            float now = Time.unscaledTime;
+            if (now < _nextStateSend) return;
+            _nextStateSend = now + 0.15f;
+            StoreStateMsg s;
+            try { s = CaptureState(); } catch { return; }
+            if (Same(s, _lastState)) return;
+            _lastState = s;
+            CoopSession.Send(s, Delivery.Reliable);
+        }
+
+        private static void ClientApplyState(StoreStateMsg m)
+        {
+            if (!CoopWorld.ClientActive) return;
+            var s = PlayerStore.Instance;
+            var target = (PlayerStore.StoreState)m.Phase;
+            try
+            {
+                using (CoopWorld.Apply())
+                {
+                    // 阶段变化时调用游戏自己的开店/关店流程做画面（里面的游戏逻辑在客机上已被关掉）
+                    if (s.storeState == PlayerStore.StoreState.MORNING && target == PlayerStore.StoreState.OPEN && StoreShutterButton.Instance != null)
+                        StoreShutterButton.Instance.OpenShutter();
+                    else if (s.storeState == PlayerStore.StoreState.OPEN && target == PlayerStore.StoreState.CLOSED && StoreShutterButton.Instance != null)
+                        StoreShutterButton.Instance.EndAndClose();
+                    s.storeState = target;
+                    StoreStation.Instance.dayCounter = m.Day;
+                    s.playerCash = m.Cash;
+                    if (s.commissaryData != null) s.commissaryData.redeemedCredit = m.FoodStamps;
+                    s.visitLeftTonight = m.VisitsLeft;
+                }
+            }
+            catch (Exception e) { CoopLog.Warn("应用店铺状态出错: " + e.Message); }
+        }
+
+        // ═════════════ 2. 主机：分发客机请求 ═════════════
+
+        private static void HostDispatch(RequestMsg req)
+        {
+            if (!CoopWorld.HostActive && req.Kind != RequestKind.ReleaseItem) return;
+            try
+            {
+                using (CoopWorld.AsActor(2))
+                {
+                    switch (req.Kind)
+                    {
+                        case RequestKind.MoveItem:
+                        case RequestKind.StackItem:
+                        case RequestKind.GrabItem:
+                        case RequestKind.ReleaseItem:
+                            ItemSync.HostHandleRequest(req); break;
+                        case RequestKind.Shutter: HostShutter(2); break;
+                        case RequestKind.Bell: HostBell(); break;
+                        case RequestKind.Report: using (CoopWorld.Apply()) StoreSecButton.Instance?.OnClick(); break;
+                        case RequestKind.Scavenge: using (CoopWorld.Apply()) ScavHelper.ScavengeDumpingGrounds(); break;
+                        case RequestKind.DialogueAdvance: using (CoopWorld.Apply()) DialogUIManager.Instance?.OnAdvancePressed(); break;
+                        case RequestKind.DialogueChoice: using (CoopWorld.Apply()) DialogUIManager.Instance?.SelectChoice(req.A); break;
+                        case RequestKind.Negotiation: HostNegotiation(req); break;
+                        case RequestKind.Bargain: HostBargain(req); break;
+                        case RequestKind.Bedroll: HostBedroll(); break;
+                        case RequestKind.EndOfDayReady: HostReady(2, req.A != 0); break;
+                        case RequestKind.EndOfDayService: HostToggleService(req.S, req.A != 0); break;
+                        case RequestKind.StoreDoor: HostProposeGoOutside(2); break;
+                        case RequestKind.Backpack: HostChooseBackpack(req.A); break;
+                        case RequestKind.Travel: HostProposeTravel(2, req.S); break;
+                        case RequestKind.ReturnToStore: if (req.A == 1) HostCloseMap(); else HostProposeReturn(2); break;
+                        case RequestKind.CommissaryBuy: HostCommissaryBuy(req.S); break;
+                        case RequestKind.Feature: WindowSync.HostFeatureRequest(req); break;
+                        default: CoopLog.Warn("未处理的请求: " + req.Kind); break;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                CoopLog.Error($"执行 P2 的请求 {req.Kind} 出错: {e}");
+            }
+        }
+
+        private static void OnEvent(EventMsg m)
+        {
+            string other = CoopSession.Remote?.Name ?? "P?";
+            switch (m.Kind)
+            {
+                case EventKind.ChoiceMade:
+                    UI.Overlay.Toast(L.T("toast_choice_made", $"P{m.A} {other}", m.S), 3f); break;
+                case EventKind.NegotiationClick:
+                    UI.Overlay.Toast(L.T("toast_nego_click", $"P{m.A} {other}", m.S), 2.5f); break;
+                case EventKind.NegotiationOwner:
+                    _negotiationOwner = m.A; break;
+                case EventKind.BargainState:
+                    ClientApplyBargainState(m.A, m.B); break;
+                case EventKind.RequestRejected:
+                case EventKind.Toast:
+                    UI.Overlay.Toast(L.T(string.IsNullOrEmpty(m.S) ? "toast_request_rejected" : m.S, other), 2.5f); break;
+                case EventKind.ChecksumMismatch:
+                    Debugging.Checksums.OnRemoteMismatch(); break;
+            }
+        }
+
+        // ═════════════ 3. 开店、关店、按铃 ═════════════
+
+        private static void HostShutter(int player)
+        {
+            var s = PlayerStore.Instance;
+            var btn = StoreShutterButton.Instance;
+            if (btn == null) return;
+            if (s.storeState == PlayerStore.StoreState.OPEN)
+            {
+                // 关店：两人都同意才关
+                Votes.HostPropose(VoteKind.CloseShop, player, "", "", () => btn.OnClick());
+            }
+            else
+            {
+                // 开店：先到先得
+                using (CoopWorld.Apply()) btn.OnClick();
+            }
+        }
+
+        private static StoreBell _bell;
+
+        private static void HostBell()
+        {
+            if (_bell == null) _bell = UnityEngine.Object.FindObjectOfType<StoreBell>();
+            if (_bell == null) return;
+            using (CoopWorld.Apply()) _bell.RingBell();
+        }
+
+        // ═════════════ 4. 顾客 ═════════════
+
+        private static int _customerSeq;
+
+        internal static void SendCustomer(StoreClientInstance inst, bool present)
+        {
+            if (!CoopWorld.HostActive) return;
+            var msg = new CustomerMsg { Present = present, Seq = ++_customerSeq };
+            if (present && inst != null)
+            {
+                var c = inst.GetClientBlueprint();
+                msg.Identifier = c.identifier ?? "";
+                msg.DisplayName = c.displayName ?? "";
+                try { msg.SpriteName = c.GetSprite(); } catch { msg.SpriteName = c.spriteName ?? ""; }
+                msg.Intent = (int)c.clientIntent;
+                msg.Dismissable = c.dismissable;
+                msg.UseBudget = c.useClientBudget;
+                msg.Budget = c.GetBudget();
+                msg.BuyMod = c.buyPriceModifier;
+                msg.SellMod = c.sellPriceModifier;
+                msg.IsWanted = c.isWanted;
+                msg.IsAug = c.isAug;
+                msg.MultiBuyDisabled = c.isMultiBuyDisabled;
+                msg.Tags = new List<string>(c.tag ?? new List<string>());
+                msg.BuyTags = new List<string>(c.clientBuyingTagList ?? new List<string>());
+                msg.BuyIds = new List<string>(c.clientBuyingIdList ?? new List<string>());
+                msg.BlackTags = new List<string>(c.clientBlackTagList ?? new List<string>());
+                msg.BlackIds = new List<string>(c.clientBlackIdList ?? new List<string>());
+            }
+            msg.QueueLeft = PlayerStore.Instance.storeClientManager?.clientStack?.Count ?? 0;
+            CoopSession.Send(msg, Delivery.Reliable);
+        }
+
+        private static void ClientApplyCustomer(CustomerMsg m)
+        {
+            if (!CoopWorld.ClientActive) return;
+            var store = PlayerStore.Instance;
+            try
+            {
+                using (CoopWorld.Apply())
+                {
+                    if (store.currentClientInstance != null)
+                        store.DismissCurrentClient(false, true, true);
+                    if (!m.Present) return;
+
+                    // "壳"顾客：只有显示和交易平板需要的字段，没有任何回调和对话
+                    var shell = new StoreClient
+                    {
+                        identifier = m.Identifier,
+                        displayName = m.DisplayName,
+                        spriteName = m.SpriteName,
+                        clientIntent = (StoreClient.ClientIntent)m.Intent,
+                        dismissable = m.Dismissable,
+                        useClientBudget = m.UseBudget,
+                        buyPriceModifier = m.BuyMod,
+                        sellPriceModifier = m.SellMod,
+                        isWanted = m.IsWanted,
+                        isAug = m.IsAug,
+                        isMultiBuyDisabled = m.MultiBuyDisabled,
+                    };
+                    shell.tag.AddRange(m.Tags);
+                    shell.clientBuyingTagList.AddRange(m.BuyTags);
+                    shell.clientBuyingIdList.AddRange(m.BuyIds);
+                    shell.clientBlackTagList.AddRange(m.BlackTags);
+                    shell.clientBlackIdList.AddRange(m.BlackIds);
+                    if (m.UseBudget) shell.SetClientBudget(m.Budget);
+                    shell.useClientBudget = m.UseBudget;
+                    shell.mainDialogue = null; // 主对话由主机一句句发过来
+
+                    StoreClientMono.Instance.image.sprite = SpriteDict.Instance.ShowClientSprite(shell.GetSprite());
+                    NegociationUIManager.Instance.currentNegociatedItem = null;
+                    store.currentClientInstance = StoreClientInstance.CreateClientInstance(shell);
+                    StoreUIManager.Instance.QueueClientArriveAnimation();
+                }
+            }
+            catch (Exception e) { CoopLog.Warn("显示顾客出错: " + e); }
+        }
+
+        // ═════════════ 5. 对话 ═════════════
+
+        private static int _lineId;
+        private static readonly System.Reflection.MethodInfo IsAnyBubbleTypingMethod = AccessTools.Method(typeof(DialogUIManager), "IsAnyBubbleTyping");
+
+        internal static void HostSendLine(Dialogue d)
+        {
+            if (!CoopWorld.HostActive || d == null) return;
+            var msg = new DialogueLineMsg { LineId = ++_lineId, Title = d.title ?? "", Text = d.plainText ?? "" };
+            try
+            {
+                if (d.choices != null)
+                    foreach (var c in d.choices)
+                    {
+                        msg.Choices.Add(c.Item2?.plainText ?? "");
+                        msg.ChoiceEnabled.Add(true);
+                    }
+            }
+            catch { }
+            CoopSession.Send(msg, Delivery.Reliable);
+        }
+
+        internal static void HostSendDialogueOp(DialogueOp op)
+        {
+            if (CoopWorld.HostActive) CoopSession.Send(new DialogueControlMsg { Op = op, LineId = _lineId }, Delivery.Reliable);
+        }
+
+        private static void ClientApplyLine(DialogueLineMsg m)
+        {
+            if (!CoopWorld.ClientActive || DialogUIManager.Instance == null) return;
+            var d = new Dialogue { title = m.Title, plainText = m.Text, priority = 100 };
+            if (m.Choices.Count > 0)
+            {
+                d.choices = new List<(GameItem, Dialogue, Action)>();
+                foreach (var text in m.Choices) d.choices.Add((null, new Dialogue { plainText = text }, null));
+            }
+            try
+            {
+                using (CoopWorld.Apply()) DialogUIManager.Instance.StartDialogue(d, forcedStart: true);
+            }
+            catch (Exception e) { CoopLog.Warn("显示对话出错: " + e.Message); }
+        }
+
+        private static void ClientApplyDialogueControl(DialogueControlMsg m)
+        {
+            if (!CoopWorld.ClientActive || DialogUIManager.Instance == null) return;
+            try
+            {
+                using (CoopWorld.Apply())
+                {
+                    switch (m.Op)
+                    {
+                        case DialogueOp.FinishTyping:
+                            // 只把正在打字的句子显示完整，不推进到下一句（下一句由主机发）
+                            if (IsAnyBubbleTypingMethod != null && (bool)IsAnyBubbleTypingMethod.Invoke(DialogUIManager.Instance, null))
+                                DialogUIManager.Instance.OnAdvancePressed();
+                            break;
+                        case DialogueOp.End:
+                            DialogUIManager.Instance.EndConversation();
+                            break;
+                        case DialogueOp.HideChoices:
+                            DialogUIManager.Instance.HideChoiceBubble();
+                            break;
+                    }
+                }
+            }
+            catch (Exception e) { CoopLog.Warn("推进对话出错: " + e.Message); }
+        }
+
+        internal static void HostChoiceMade(int player, string text)
+        {
+            if (!CoopSession.IsConnected) return;
+            if (player == 1) CoopWorld.SendEvent(EventKind.ChoiceMade, a: 1, s: text);
+            else UI.Overlay.Toast(L.T("toast_choice_made", $"P2 {CoopSession.Remote?.Name}", text), 3f);
+        }
+
+        // ═════════════ 6. 议价 ═════════════
+
+        public enum NegotiationButton
+        {
+            SellAll = 1, BuyAll = 2, Wholesale = 3, OfferAccept = 4, ConfirmYes = 5, ConfirmNo = 6, PrevOffer = 7, NextOffer = 8, Row = 9,
+        }
+
+        private static int _negotiationOwner; // 0 = 无人
+        public static int NegotiationOwner => _negotiationOwner;
+
+        private static readonly System.Reflection.MethodInfo RowClickMethod = AccessTools.Method(typeof(NegociationUIManager), "OnRowClick");
+        private static readonly System.Reflection.MethodInfo BargainButtonMethod = AccessTools.Method(typeof(BargainUIManager), "OnBargainButton");
+
+        /// <summary>按下交易平板或议价按钮前的归属检查。返回 false = 不归你，拦下。</summary>
+        internal static bool CheckNegotiationOwner(int player)
+        {
+            if (!CoopSession.IsConnected) return true;
+            if (_negotiationOwner != 0 && _negotiationOwner != player)
+            {
+                if (player == CoopWorld.LocalPlayer)
+                    UI.Overlay.Toast(L.T("toast_nego_owned", $"P{_negotiationOwner} {CoopSession.Remote?.Name}"), 2.5f);
+                return false;
+            }
+            if (_negotiationOwner == 0 && CoopSession.IsHost) SetNegotiationOwner(player);
+            return true;
+        }
+
+        internal static void SetNegotiationOwner(int player)
+        {
+            if (_negotiationOwner == player) return;
+            _negotiationOwner = player;
+            if (CoopSession.IsHost && CoopSession.IsConnected) CoopWorld.SendEvent(EventKind.NegotiationOwner, a: player);
+        }
+
+        /// <summary>主机：一轮议价结束（成交、谈崩、顾客离开）。</summary>
+        internal static void HostNegotiationRoundOver() => SetNegotiationOwner(0);
+
+        internal static void HostAnnounceClick(int player, string label)
+        {
+            if (!CoopSession.IsConnected) return;
+            if (player == 1) CoopWorld.SendEvent(EventKind.NegotiationClick, a: 1, s: label);
+            else UI.Overlay.Toast(L.T("toast_nego_click", $"P2 {CoopSession.Remote?.Name}", label), 2.5f);
+            BroadcastBargainState();
+        }
+
+        internal static string ButtonLabel(NegotiationButton b, string extra = "")
+        {
+            switch (b)
+            {
+                case NegotiationButton.SellAll: return L.T("nego_sell");
+                case NegotiationButton.BuyAll: return L.T("nego_buy");
+                case NegotiationButton.Wholesale: return L.T("nego_wholesale");
+                case NegotiationButton.OfferAccept: return L.T("nego_accept");
+                case NegotiationButton.ConfirmYes: return L.T("nego_confirm_yes");
+                case NegotiationButton.ConfirmNo: return L.T("nego_confirm_no");
+                case NegotiationButton.PrevOffer:
+                case NegotiationButton.NextOffer: return L.T("nego_switch_offer");
+                case NegotiationButton.Row: return L.T("nego_pick_item", extra);
+                default: return b.ToString();
+            }
+        }
+
+        private static void HostNegotiation(RequestMsg req)
+        {
+            if (!CheckNegotiationOwner(2)) { CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_nego_owned_short"); return; }
+            var n = NegociationUIManager.Instance;
+            if (n == null) return;
+            var button = (NegotiationButton)req.A;
+            string extra = "";
+            using (CoopWorld.Apply())
+            {
+                switch (button)
+                {
+                    case NegotiationButton.SellAll: n.OnSellAllClick(); break;
+                    case NegotiationButton.BuyAll: n.OnBuyAllClick(); break;
+                    case NegotiationButton.Wholesale: n.OnWholesaleClick(); break;
+                    case NegotiationButton.OfferAccept: n.OnOfferAcceptClick(); break;
+                    case NegotiationButton.ConfirmYes: n.OnConfirmPanelYes(); break;
+                    case NegotiationButton.ConfirmNo: n.OnConfirmPanelNo(); break;
+                    case NegotiationButton.PrevOffer: n.OnLeftArrowButtonClick(); break;
+                    case NegotiationButton.NextOffer: n.OnRightArrowButtonClick(); break;
+                    case NegotiationButton.Row:
+                        var item = CoopWorld.FindItem(req.B);
+                        if (item != null) { extra = item.GetDisplayName(); RowClickMethod?.Invoke(n, new object[] { item }); }
+                        break;
+                }
+            }
+            HostAnnounceClick(2, ButtonLabel(button, extra));
+        }
+
+        private static void HostBargain(RequestMsg req)
+        {
+            if (!CheckNegotiationOwner(2)) { CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_nego_owned_short"); return; }
+            var b = BargainUIManager.Instance;
+            if (b == null || BargainButtonMethod == null) return;
+            var type = (BargainType)req.A;
+            using (CoopWorld.Apply()) BargainButtonMethod.Invoke(b, new object[] { type, req.B });
+            HostAnnounceClick(2, L.T("nego_bargain", type, req.B));
+        }
+
+        // 议价按钮"用过没有"的状态在 BargainUIManager 的私有字段里，客机要照着设置才能和主机一样变灰。
+        // 每个字段单独用写死的名字取（游戏的 mod 扫描器要求反射目标能静态确定，不能用数组循环拼出来的名字）。
+        private static readonly AccessTools.FieldRef<BargainUIManager, bool>[] BargainFlagRefs =
+        {
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("discountOffered"),
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("markupOffered"),
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("markupApplied"),
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("blackmailOffered"),
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("blackmailApplied"),
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("buyingMarkupOffered"),
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("buyingDiscountOffered"),
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("buyingDiscountApplied"),
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("threatenOffered"),
+            AccessTools.FieldRefAccess<BargainUIManager, bool>("threatenApplied"),
+        };
+        private static readonly AccessTools.FieldRef<BargainUIManager, int>[] BargainPercentRefs =
+        {
+            AccessTools.FieldRefAccess<BargainUIManager, int>("discountPercent"),
+            AccessTools.FieldRefAccess<BargainUIManager, int>("markupPercent"),
+            AccessTools.FieldRefAccess<BargainUIManager, int>("buyingMarkupPercent"),
+            AccessTools.FieldRefAccess<BargainUIManager, int>("buyingDiscountPercent"),
+        };
+        private static readonly AccessTools.FieldRef<BargainUIManager, StoreClient> BargainTrackedClient =
+            AccessTools.FieldRefAccess<BargainUIManager, StoreClient>("trackedClient");
+
+        internal static void BroadcastBargainState()
+        {
+            if (!CoopWorld.HostActive || BargainUIManager.Instance == null) return;
+            try
+            {
+                var b = BargainUIManager.Instance;
+                int mask = 0;
+                for (int i = 0; i < BargainFlagRefs.Length; i++) if (BargainFlagRefs[i](b)) mask |= 1 << i;
+                int pct = 0;
+                for (int i = 0; i < BargainPercentRefs.Length; i++) pct |= (Mathf.Clamp(BargainPercentRefs[i](b), 0, 255) & 0xFF) << (i * 8);
+                CoopWorld.SendEvent(EventKind.BargainState, a: mask, b: pct);
+            }
+            catch (Exception e) { CoopLog.Warn("读取议价状态失败: " + e.Message); }
+        }
+
+        private static void ClientApplyBargainState(int mask, int pct)
+        {
+            if (!CoopWorld.ClientActive || BargainUIManager.Instance == null) return;
+            try
+            {
+                var b = BargainUIManager.Instance;
+                // 标记成"正在跟踪当前顾客"，免得它刷新时把我们写入的状态当成换了顾客而清掉
+                BargainTrackedClient(b) = PlayerStore.Instance.currentClientInstance?.GetClientBlueprint();
+                for (int i = 0; i < BargainFlagRefs.Length; i++) BargainFlagRefs[i](b) = (mask & (1 << i)) != 0;
+                for (int i = 0; i < BargainPercentRefs.Length; i++) BargainPercentRefs[i](b) = (pct >> (i * 8)) & 0xFF;
+                using (CoopWorld.Apply()) b.RefreshUI();
+            }
+            catch (Exception e) { CoopLog.Warn("应用议价状态失败: " + e.Message); }
+        }
+
+        // 客机：物品状态变了以后刷新一下交易平板的价格和列表
+        private static float _nextTabletRefresh;
+        private static bool _tabletDirty;
+        internal static void MarkTabletDirty() => _tabletDirty = true;
+
+        private static void ClientRefreshTablet()
+        {
+            if (!_tabletDirty || Time.unscaledTime < _nextTabletRefresh) return;
+            _tabletDirty = false;
+            _nextTabletRefresh = Time.unscaledTime + 0.3f;
+            try { using (CoopWorld.Apply()) NegociationUIManager.Instance?.RefreshUI(); }
+            catch { }
+        }
+
+        // ═════════════ 7. 结算平板、换日 ═════════════
+
+        private static bool _readyP1, _readyP2, _nightPending;
+        public static bool ReadyP1 => _readyP1;
+        public static bool ReadyP2 => _readyP2;
+
+        private static StoreBedroll _bedroll;
+
+        private static void HostBedroll()
+        {
+            using (CoopWorld.Apply())
+            {
+                var map = MapUIManager.Instance;
+                if (map != null && map.IsOutside) { map.Sleep(); return; }
+                if (_bedroll == null) _bedroll = UnityEngine.Object.FindObjectOfType<StoreBedroll>();
+                _bedroll?.OnClick();
+            }
+        }
+
+        internal static void HostEndOfDayOpened()
+        {
+            _readyP1 = _readyP2 = false;
+            if (CoopWorld.HostActive) CoopSession.Send(BuildDayFlow(DayFlowOp.EndOfDayOpen), Delivery.Reliable);
+        }
+
+        internal static void HostEndOfDayClosed()
+        {
+            _readyP1 = _readyP2 = false;
+            if (CoopWorld.HostActive && !_nightPending) CoopSession.Send(BuildDayFlow(DayFlowOp.EndOfDayClose), Delivery.Reliable);
+        }
+
+        private static DayFlowMsg BuildDayFlow(DayFlowOp op)
+        {
+            var msg = new DayFlowMsg { Op = op, ReadyP1 = _readyP1, ReadyP2 = _readyP2 };
+            try
+            {
+                foreach (var s in PlayerStore.Instance.storeService)
+                    if (s != null && s.isUsing) msg.Options.Add(s.id);
+            }
+            catch { }
+            return msg;
+        }
+
+        /// <summary>主机：某一方点了"结束这一天"（准备/取消准备）。两人都准备好就执行原版换日。</summary>
+        internal static void HostReady(int player, bool ready)
+        {
+            if (player == 1) _readyP1 = ready; else _readyP2 = ready;
+            CoopLog.Info($"P{player} {(ready ? "准备好了" : "取消准备")}（P1={_readyP1}, P2={_readyP2}）");
+            if (CoopSession.IsConnected) CoopSession.Send(BuildDayFlow(DayFlowOp.ReadyState), Delivery.Reliable);
+            if (_readyP1 && (_readyP2 || !CoopSession.IsConnected))
+            {
+                _readyP1 = _readyP2 = false;
+                _nightPending = CoopSession.IsConnected;
+                if (CoopSession.IsConnected) CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.NightStarted }, Delivery.Reliable);
+                using (CoopWorld.Apply()) EndOfDayUIManager.Instance?.OnEndDayButtonClick();
+            }
+            else if (player == 1 && ready)
+            {
+                UI.Overlay.Toast(L.T("toast_waiting_ready", CoopSession.Remote?.Name ?? "P2"), 3f);
+            }
+        }
+
+        private static readonly System.Reflection.MethodInfo OnToggledMethod = AccessTools.Method(typeof(EndOfDayUIManager), "OnToggled");
+
+        private static void HostToggleService(string id, bool on)
+        {
+            var svc = PlayerStore.Instance.storeService?.FirstOrDefault(s => s != null && s.id == id);
+            if (svc == null || OnToggledMethod == null) return;
+            using (CoopWorld.Apply()) OnToggledMethod.Invoke(EndOfDayUIManager.Instance, new object[] { svc, on });
+            HostServicesChanged();
+        }
+
+        internal static void HostServicesChanged()
+        {
+            _readyP1 = _readyP2 = false; // 改了服务，两人都要重新确认
+            if (CoopWorld.HostActive) CoopSession.Send(BuildDayFlow(DayFlowOp.ReadyState), Delivery.Reliable);
+        }
+
+        /// <summary>主机：夜间结算后的自动存档完成 → 把新的一天整店发给客机。</summary>
+        internal static void OnHostSaved()
+        {
+            if (!_nightPending) return;
+            _nightPending = false;
+            CoopRunner.After(0.5f, () => Snapshot.SendToClient(SnapshotReason.NewDay));
+        }
+
+        private static readonly List<GameItem> _backpackOptions = new List<GameItem>();
+
+        private static void ClientApplyDayFlow(DayFlowMsg m)
+        {
+            if (!CoopWorld.ClientActive) return;
+            _readyP1 = m.ReadyP1;
+            _readyP2 = m.ReadyP2;
+            try
+            {
+                using (CoopWorld.Apply())
+                {
+                    switch (m.Op)
+                    {
+                        case DayFlowOp.EndOfDayOpen:
+                            ApplyServices(m.Options);
+                            EndOfDayUIManager.Instance?.OpenUI();
+                            break;
+                        case DayFlowOp.ReadyState:
+                            ApplyServices(m.Options);
+                            if (EndOfDayUIManager.Instance != null && EndOfDayUIManager.Instance.IsOpen) EndOfDayUIManager.Instance.InitUI();
+                            break;
+                        case DayFlowOp.EndOfDayClose:
+                            if (EndOfDayUIManager.Instance != null && EndOfDayUIManager.Instance.IsOpen) EndOfDayUIManager.Instance.CloseUI();
+                            break;
+                        case DayFlowOp.NightStarted:
+                            if (EndOfDayUIManager.Instance != null && EndOfDayUIManager.Instance.IsOpen) EndOfDayUIManager.Instance.CloseUI(false);
+                            UI.Overlay.Toast(L.T("toast_night_running"), 6f);
+                            break;
+                        case DayFlowOp.BackpackChoose:
+                            UI.ChoiceWindow.Show(L.T("backpack_title"), m.Options, m.OptionLabels, id =>
+                            {
+                                int.TryParse(id, out int itemId);
+                                CoopWorld.SendRequest(RequestKind.Backpack, a: itemId);
+                            });
+                            break;
+                        case DayFlowOp.MapOpen:
+                            UI.ChoiceWindow.Close();
+                            if (!string.IsNullOrEmpty(m.S)) UI.Overlay.Toast(L.T("toast_backpack_chosen", CoopSession.Remote?.Name ?? "P1", m.S), 3f);
+                            MapUIManager.Instance?.OpenUI();
+                            break;
+                        case DayFlowOp.MapClose:
+                            UI.ChoiceWindow.Close();
+                            MapUIManager.Instance?.CloseUI();
+                            break;
+                        case DayFlowOp.Traveled:
+                            var loc = AfterhourLocation.Get(m.S);
+                            if (loc != null) MapUIManager.Instance?.Travel(loc);
+                            break;
+                        case DayFlowOp.Returned:
+                            MapUIManager.Instance?.ReturnNow();
+                            break;
+                    }
+                }
+            }
+            catch (Exception e) { CoopLog.Warn($"应用一天的流程 {m.Op} 出错: {e.Message}"); }
+        }
+
+        private static void ApplyServices(List<string> usingIds)
+        {
+            try
+            {
+                foreach (var s in PlayerStore.Instance.storeService)
+                    if (s != null) s.isUsing = usingIds.Contains(s.id);
+            }
+            catch { }
+        }
+
+        // ═════════════ 8. 出门 ═════════════
+
+        private static StoreDoor _door;
+        private static bool _choosingBackpack;
+
+        internal static void HostProposeGoOutside(int player)
+        {
+            Votes.HostPropose(VoteKind.GoOutside, player, "", "", () =>
+            {
+                if (_door == null) _door = UnityEngine.Object.FindObjectOfType<StoreDoor>();
+                _door?.Clicked();
+            });
+        }
+
+        /// <summary>主机：选背包的界面弹出来了（游戏自己的选择框），同时让客机也能选，谁先选算谁的。</summary>
+        internal static void HostBackpackChoiceShown()
+        {
+            _choosingBackpack = true;
+            if (!CoopWorld.HostActive) return;
+            var msg = new DayFlowMsg { Op = DayFlowOp.BackpackChoose };
+            msg.Options.Add("0");
+            msg.OptionLabels.Add(L.T("backpack_none"));
+            _backpackOptions.Clear();
+            try
+            {
+                foreach (var bp in EmporiumEntry.Instance.GetAllOwnedItemsByTag("BACKPACK_TAG"))
+                {
+                    _backpackOptions.Add(bp);
+                    msg.Options.Add(bp.uniqueId.ToString());
+                    msg.OptionLabels.Add(bp.GetDisplayName());
+                }
+            }
+            catch (Exception e) { CoopLog.Warn("列出背包失败: " + e.Message); }
+            CoopSession.Send(msg, Delivery.Reliable);
+        }
+
+        private static void HostChooseBackpack(int itemId)
+        {
+            if (!_choosingBackpack) return; // 主机已经先选了
+            _choosingBackpack = false;
+            var e = EmporiumEntry.Instance;
+            var bp = itemId == 0 ? null : _backpackOptions.FirstOrDefault(b => b.uniqueId == itemId);
+            if (StoreClientData.IsButcherHunting() && (bp == null || !GunHelper.HasGunInside(bp)))
+            {
+                CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_backpack_need_gun");
+                _choosingBackpack = true;
+                return;
+            }
+            e.selectedBackpack = bp;
+            e.HideResponseWindow();
+            using (CoopWorld.Apply()) MapUIManager.Instance.OpenUI();
+        }
+
+        internal static void HostMapOpened()
+        {
+            _choosingBackpack = false;
+            if (!CoopWorld.HostActive) return;
+            string bpName = "";
+            try { bpName = EmporiumEntry.Instance.selectedBackpack != null ? EmporiumEntry.Instance.selectedBackpack.GetDisplayName() : L.T("backpack_none"); } catch { }
+            CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.MapOpen, S = bpName }, Delivery.Reliable);
+        }
+
+        internal static void HostMapClosed()
+        {
+            if (CoopWorld.HostActive) CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.MapClose }, Delivery.Reliable);
+        }
+
+        private static void HostCloseMap()
+        {
+            using (CoopWorld.Apply()) MapUIManager.Instance?.CloseUI();
+        }
+
+        internal static void HostProposeTravel(int player, string locationId)
+        {
+            var loc = AfterhourLocation.Get(locationId);
+            if (loc == null) return;
+            string title;
+            try { title = loc.GetTitle(); } catch { title = locationId; }
+            Votes.HostPropose(VoteKind.Travel, player, locationId, title, () => MapUIManager.Instance?.Travel(loc));
+        }
+
+        internal static void HostTraveled(AfterhourLocation loc)
+        {
+            if (CoopWorld.HostActive && loc != null) CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.Traveled, S = loc.Id }, Delivery.Reliable);
+        }
+
+        internal static void HostProposeReturn(int player)
+        {
+            Votes.HostPropose(VoteKind.ReturnToStore, player, "", "", () => MapUIManager.Instance?.Return());
+        }
+
+        internal static void HostReturned()
+        {
+            if (CoopWorld.HostActive) CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.Returned }, Delivery.Reliable);
+        }
+
+        private static void HostCommissaryBuy(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            if (!CommissaryUIManager.CanBuy(id))
+            {
+                CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_cannot_buy");
+                return;
+            }
+            using (CoopWorld.Apply()) PlayerStore.Instance.commissaryData.BuyItem(id);
+        }
+    }
+}

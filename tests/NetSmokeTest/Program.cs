@@ -107,6 +107,44 @@ namespace NetSmokeTest
             Check(Math.Abs(ping.SentAt - 123.456) < 1e-9, "Ping 字段");
             RoundTrip(new PongMsg { SentAt = 1 });
 
+            // 阶段 3-8 的消息
+            var bytes = new byte[1000];
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i * 7);
+            var chunk = RoundTrip(new SnapshotChunkMsg { SnapId = 3, Index = 2, Data = bytes, Offset = 100, Count = 500 });
+            Check(chunk.SnapId == 3 && chunk.Index == 2 && chunk.Count == 500 && chunk.Data[0] == bytes[100] && chunk.Data[499] == bytes[599], "SnapshotChunk 只发指定的那一段");
+
+            var inv = RoundTrip(new InvStateMsg
+            {
+                Inv = new InvRef(InvRef.Container, -101),
+                Items = new List<ItemSlot> { new ItemSlot { UniqueId = 42, X = 17, Y = 3, Orientation = 3, Flipped = true, Count = 5, StateHash = 0xDEADBEEF, Identifier = "magnifier" } },
+            });
+            Check(inv.Inv.Kind == InvRef.Container && inv.Inv.Owner == -101 && inv.Items.Count == 1, "InvState 格子引用（含负数 id）");
+            var s0 = inv.Items[0];
+            Check(s0.UniqueId == 42 && s0.X == 17 && s0.Y == 3 && s0.Orientation == 3 && s0.Flipped && s0.Count == 5 && s0.StateHash == 0xDEADBEEF && s0.Identifier == "magnifier", "InvState 物品位置字段");
+
+            var item = RoundTrip(new ItemDataMsg { UniqueId = 7, Json = "{\"saveItems\":[{\"name\":\"中文\"}]}", Features = new byte[] { 1, 2, 3 } });
+            Check(item.UniqueId == 7 && item.Json.Contains("中文") && item.Features.Length == 3, "ItemData JSON 和特征字节");
+
+            int packed = RequestMsg.PackPos(23, 9, 2, true);
+            RequestMsg.UnpackPos(packed, out int px, out int py, out int po, out bool pf);
+            Check(px == 23 && py == 9 && po == 2 && pf, "请求里的坐标打包/解包");
+            var req = RoundTrip(new RequestMsg { Kind = RequestKind.MoveItem, A = 42, B = InvRef.Container, C = -101, D = packed, E = 3, S = "x" });
+            Check(req.Kind == RequestKind.MoveItem && req.A == 42 && req.C == -101 && req.D == packed && req.E == 3, "Request 字段");
+
+            var cust = RoundTrip(new CustomerMsg { Present = true, Seq = 5, DisplayName = "拾荒者", Intent = 2, UseBudget = true, Budget = 1500, BuyTags = new List<string> { "FOOD" } });
+            Check(cust.Present && cust.Seq == 5 && cust.DisplayName == "拾荒者" && cust.Budget == 1500 && cust.BuyTags.Count == 1, "Customer 字段");
+
+            var line = RoundTrip(new DialogueLineMsg { LineId = 9, Title = "PLAYER", Text = "你好", Choices = new List<string> { "买", "不买" }, ChoiceEnabled = new List<bool> { true, false } });
+            Check(line.Choices.Count == 2 && line.Choices[1] == "不买" && !line.ChoiceEnabled[1], "DialogueLine 选项");
+
+            var day = RoundTrip(new DayFlowMsg { Op = DayFlowOp.BackpackChoose, Options = new List<string> { "0", "55" }, OptionLabels = new List<string> { "不带背包", "军用背包" } });
+            Check(day.Op == DayFlowOp.BackpackChoose && day.Options[1] == "55" && day.OptionLabels[1] == "军用背包", "DayFlow 选项列表");
+
+            RoundTrip(new StoreStateMsg { Phase = 1, Day = 44, Cash = -20, FoodStamps = 3, VisitsLeft = 1, Outside = true, LocationId = "commissary" });
+            RoundTrip(new VoteMsg { VoteId = 1, Kind = VoteKind.Travel, Proposer = 2, Arg = "dr_jackson", Label = "Jackson 医生" });
+            RoundTrip(new EventMsg { Kind = EventKind.BargainState, A = 0x3FF, B = 0x19324B64 });
+            RoundTrip(new ChecksumMsg { Seq = 1, Money = 1, Phase = 2, Items = 3, Customer = 4 });
+
             foreach (MsgType t in Enum.GetValues(typeof(MsgType)))
                 Check(Protocol.Create(t) != null && Protocol.Create(t).Type == t, $"Protocol.Create({t})");
         }

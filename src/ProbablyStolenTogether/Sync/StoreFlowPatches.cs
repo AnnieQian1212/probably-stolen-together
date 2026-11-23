@@ -1,0 +1,464 @@
+using HarmonyLib;
+using ProbablyStolenTogether.Net;
+
+namespace ProbablyStolenTogether.Sync
+{
+    /// <summary>
+    /// 店铺流程的拦截点。约定：
+    /// - Client(): 客机已在主机世界里、且不是在应用主机状态 → 拦下，改发请求
+    /// - Host():   主机正在和已载入世界的客机联机、且不是在执行请求/投票结果 → 需要先投票或做归属检查的操作在这里处理
+    /// 主机执行完的结果在 Postfix 里广播（不看 Applying，因为执行客机请求时也要广播）。
+    /// </summary>
+    internal static class Gate
+    {
+        public static bool Client() => CoopWorld.ClientActive && !CoopWorld.Applying;
+        public static bool Host() => CoopWorld.HostActive && !CoopWorld.Applying;
+        public static bool HostBroadcast() => CoopWorld.HostActive;
+    }
+
+    // ───────────── 开店、关店、按铃 ─────────────
+
+    [HarmonyPatch(typeof(StoreShutterButton), nameof(StoreShutterButton.OnClick))]
+    internal static class Flow_Shutter
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Shutter); return false; }
+            if (Gate.Host() && PlayerStore.Instance.storeState == PlayerStore.StoreState.OPEN)
+            {
+                Votes.HostPropose(VoteKind.CloseShop, 1, "", "", () => StoreShutterButton.Instance.OnClick());
+                return false;
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(StoreBell), nameof(StoreBell.RingBell))]
+    internal static class Flow_Bell
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Bell); return false; }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(StoreSecButton), nameof(StoreSecButton.OnClick))]
+    internal static class Flow_Report
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Report); return false; }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(Shotgun), nameof(Shotgun.OnClick))]
+    internal static class Flow_Shotgun
+    {
+        private static bool Prefix() => !Gate.Client() || CoopWorld.BlockUnsupported("Shotgun");
+    }
+
+    [HarmonyPatch(typeof(InspectionUIManager), nameof(InspectionUIManager.OnConfront))]
+    internal static class Flow_Confront
+    {
+        private static bool Prefix() => !Gate.Client() || CoopWorld.BlockUnsupported("Confront");
+    }
+
+    // ───────────── 顾客 ─────────────
+
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.TryCallNextClient))]
+    internal static class Flow_TryCallNextClient
+    {
+        private static bool Prefix() => !Gate.Client();
+    }
+
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.GetNextClient))]
+    internal static class Flow_GetNextClient
+    {
+        private static bool Prefix() => !Gate.Client();
+
+        private static void Postfix(PlayerStore __instance)
+        {
+            if (Gate.HostBroadcast() && __instance.currentClientInstance != null)
+            {
+                StoreFlow.HostNegotiationRoundOver();
+                StoreFlow.SendCustomer(__instance.currentClientInstance, present: true);
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.TryPlayerDismissCurrentClient))]
+    internal static class Flow_TryPlayerDismiss
+    {
+        private static bool Prefix() => !Gate.Client();
+    }
+
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.DismissCurrentClient))]
+    internal static class Flow_DismissCurrentClient
+    {
+        private static bool Prefix() => !Gate.Client();
+
+        private static void Postfix()
+        {
+            if (!Gate.HostBroadcast()) return;
+            StoreFlow.HostNegotiationRoundOver();
+            StoreFlow.SendCustomer(null, present: false);
+            StoreFlow.BroadcastBargainState();
+        }
+    }
+
+    // ───────────── 对话 ─────────────
+
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.StartDialogue))]
+    internal static class Flow_StartDialogue
+    {
+        private static void Postfix(Dialogue dialogue, bool __result)
+        {
+            if (__result && CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendLine(dialogue);
+        }
+    }
+
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.OnAdvancePressed))]
+    internal static class Flow_AdvanceDialogue
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.DialogueAdvance); return false; }
+            return true;
+        }
+
+        private static void Postfix()
+        {
+            if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendDialogueOp(DialogueOp.FinishTyping);
+        }
+    }
+
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.SelectChoice))]
+    internal static class Flow_SelectChoice
+    {
+        private static bool Prefix(int index, Dialogue ___currentDialog)
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.DialogueChoice, a: index); return false; }
+            if (CoopSession.IsHost && Gate.HostBroadcast())
+            {
+                string text = "";
+                try { text = ___currentDialog?.choices?[index].Item2?.plainText ?? ""; } catch { }
+                StoreFlow.HostChoiceMade(CoopWorld.Actor, text);
+                StoreFlow.HostSendDialogueOp(DialogueOp.HideChoices);
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.ContinueConversation))]
+    internal static class Flow_ContinueConversation
+    {
+        // 客机不自己推进到下一句（壳对话没有下一句，推进了会提前结束），下一句由主机发
+        private static bool Prefix() => !Gate.Client();
+    }
+
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.EndConversation))]
+    internal static class Flow_EndConversation
+    {
+        private static void Postfix()
+        {
+            if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendDialogueOp(DialogueOp.End);
+        }
+    }
+
+    // ───────────── 交易平板和议价 ─────────────
+
+    internal static class NegoGate
+    {
+        /// <summary>交易平板按钮的公共处理。返回 false = 拦下原方法。</summary>
+        public static bool Before(StoreFlow.NegotiationButton button, int arg = 0)
+        {
+            if (Gate.Client())
+            {
+                if (!StoreFlow.CheckNegotiationOwner(2)) return false;
+                CoopWorld.SendRequest(RequestKind.Negotiation, a: (int)button, b: arg);
+                return false;
+            }
+            if (Gate.Host()) return StoreFlow.CheckNegotiationOwner(1);
+            return true;
+        }
+
+        public static void After(StoreFlow.NegotiationButton button, string extra = "")
+        {
+            if (Gate.Host()) StoreFlow.HostAnnounceClick(1, StoreFlow.ButtonLabel(button, extra));
+        }
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnSellAllClick))]
+    internal static class Nego_SellAll
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.SellAll);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.SellAll);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnBuyAllClick))]
+    internal static class Nego_BuyAll
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.BuyAll);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.BuyAll);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnWholesaleClick))]
+    internal static class Nego_Wholesale
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.Wholesale);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.Wholesale);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnOfferAcceptClick))]
+    internal static class Nego_OfferAccept
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.OfferAccept);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.OfferAccept);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnConfirmPanelYes))]
+    internal static class Nego_ConfirmYes
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.ConfirmYes);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.ConfirmYes);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnConfirmPanelNo))]
+    internal static class Nego_ConfirmNo
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.ConfirmNo);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.ConfirmNo);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnLeftArrowButtonClick))]
+    internal static class Nego_PrevOffer
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.PrevOffer);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.PrevOffer);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnRightArrowButtonClick))]
+    internal static class Nego_NextOffer
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.NextOffer);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.NextOffer);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), "OnRowClick")]
+    internal static class Nego_Row
+    {
+        private static bool Prefix(GameItem item) => NegoGate.Before(StoreFlow.NegotiationButton.Row, item != null ? item.uniqueId : 0);
+
+        private static void Postfix(GameItem item)
+        {
+            string name = "";
+            try { name = item?.GetDisplayName() ?? ""; } catch { }
+            NegoGate.After(StoreFlow.NegotiationButton.Row, name);
+        }
+    }
+
+    [HarmonyPatch(typeof(BargainUIManager), "OnBargainButton")]
+    internal static class Nego_Bargain
+    {
+        private static bool Prefix(BargainType type, int percent)
+        {
+            if (Gate.Client())
+            {
+                if (!StoreFlow.CheckNegotiationOwner(2)) return false;
+                CoopWorld.SendRequest(RequestKind.Bargain, a: (int)type, b: percent);
+                return false;
+            }
+            if (Gate.Host()) return StoreFlow.CheckNegotiationOwner(1);
+            return true;
+        }
+
+        private static void Postfix(BargainType type, int percent)
+        {
+            if (Gate.Host()) StoreFlow.HostAnnounceClick(1, L.T("nego_bargain", type, percent));
+        }
+    }
+
+    // 一次成交 = 一轮议价结束
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.SellItem))]
+    internal static class Nego_SellItemDone
+    {
+        private static void Postfix() { if (Gate.HostBroadcast()) StoreFlow.HostNegotiationRoundOver(); }
+    }
+
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.BuyItem))]
+    internal static class Nego_BuyItemDone
+    {
+        private static void Postfix() { if (Gate.HostBroadcast()) StoreFlow.HostNegotiationRoundOver(); }
+    }
+
+    // ───────────── 结算平板、换日 ─────────────
+
+    [HarmonyPatch(typeof(StoreBedroll), nameof(StoreBedroll.OnClick))]
+    internal static class Day_Bedroll
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Bedroll); return false; }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.Sleep))]
+    internal static class Day_SleepOutside
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Bedroll); return false; }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(EndOfDayUIManager), nameof(EndOfDayUIManager.OpenUI))]
+    internal static class Day_EndOfDayOpen
+    {
+        private static void Postfix() { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostEndOfDayOpened(); }
+    }
+
+    [HarmonyPatch(typeof(EndOfDayUIManager), nameof(EndOfDayUIManager.CloseUI))]
+    internal static class Day_EndOfDayClose
+    {
+        private static void Postfix() { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostEndOfDayClosed(); }
+    }
+
+    [HarmonyPatch(typeof(EndOfDayUIManager), nameof(EndOfDayUIManager.OnEndDayButtonClick))]
+    internal static class Day_EndDayButton
+    {
+        private static bool _clientReady;
+
+        private static bool Prefix()
+        {
+            if (Gate.Client())
+            {
+                _clientReady = !StoreFlow.ReadyP2;
+                CoopWorld.SendRequest(RequestKind.EndOfDayReady, a: _clientReady ? 1 : 0);
+                UI.Overlay.Toast(_clientReady ? L.T("toast_you_ready") : L.T("toast_you_not_ready"), 2.5f);
+                return false;
+            }
+            if (Gate.Host())
+            {
+                StoreFlow.HostReady(1, !StoreFlow.ReadyP1);
+                return false;
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(EndOfDayUIManager), "OnToggled")]
+    internal static class Day_ServiceToggled
+    {
+        private static bool Prefix(StoreService storeService, bool on)
+        {
+            if (Gate.Client())
+            {
+                CoopWorld.SendRequest(RequestKind.EndOfDayService, a: on ? 1 : 0, s: storeService?.id ?? "");
+                return false;
+            }
+            return true;
+        }
+
+        private static void Postfix()
+        {
+            if (Gate.Host()) StoreFlow.HostServicesChanged();
+        }
+    }
+
+    // ───────────── 出门 ─────────────
+
+    [HarmonyPatch(typeof(StoreDoor), nameof(StoreDoor.Clicked))]
+    internal static class Out_Door
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.StoreDoor); return false; }
+            if (Gate.Host()) { StoreFlow.HostProposeGoOutside(1); return false; }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(StoreResponse), nameof(StoreResponse.ShowAfterhourResponse))]
+    internal static class Out_BackpackShown
+    {
+        private static void Postfix() { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostBackpackChoiceShown(); }
+    }
+
+    [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.OpenUI))]
+    internal static class Out_MapOpen
+    {
+        private static bool Prefix() => !Gate.Client();
+        private static void Postfix() { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostMapOpened(); }
+    }
+
+    [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.CloseUI))]
+    internal static class Out_MapClose
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.ReturnToStore, a: 1); return false; }
+            return true;
+        }
+
+        private static void Postfix() { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostMapClosed(); }
+    }
+
+    [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.Travel))]
+    internal static class Out_Travel
+    {
+        private static bool Prefix(AfterhourLocation location)
+        {
+            if (location == null) return true;
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Travel, s: location.Id); return false; }
+            if (Gate.Host()) { StoreFlow.HostProposeTravel(1, location.Id); return false; }
+            return true;
+        }
+
+        private static void Postfix(AfterhourLocation location)
+        {
+            if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostTraveled(location);
+        }
+    }
+
+    [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.Return))]
+    internal static class Out_Return
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.ReturnToStore); return false; }
+            if (Gate.Host()) { StoreFlow.HostProposeReturn(1); return false; }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.ReturnNow))]
+    internal static class Out_ReturnNow
+    {
+        private static bool Prefix() => !Gate.Client();
+        private static void Postfix() { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostReturned(); }
+    }
+
+    [HarmonyPatch(typeof(CommissaryElement), nameof(CommissaryElement.OnBuyClick))]
+    internal static class Out_CommissaryBuy
+    {
+        private static bool Prefix(CommissaryElement __instance)
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.CommissaryBuy, s: __instance.id); return false; }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(ScavHelper), nameof(ScavHelper.ScavengeDumpingGrounds))]
+    internal static class Out_Scavenge
+    {
+        private static bool Prefix()
+        {
+            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Scavenge); return false; }
+            return true;
+        }
+    }
+}

@@ -31,9 +31,16 @@ namespace ProbablyStolenTogether.Patches
     {
         private static bool Prefix()
         {
-            if (!CoopSession.IsClient) return true;
-            CoopLog.Info("客机联机中，跳过存档（PlayerStore.SaveGame）");
+            // 客机联机中，或者当前载入的是主机的世界（断线后也一样）：绝不写存档
+            if (!CoopSession.IsClient && !Sync.CoopWorld.IsClientWorld) return true;
+            CoopLog.Info("客机：跳过存档（PlayerStore.SaveGame）");
             return false;
+        }
+
+        private static void Postfix()
+        {
+            // 主机：夜间结算后的自动存档完成 → 把新的一天发给客机
+            if (CoopSession.IsHost) Sync.StoreFlow.OnHostSaved();
         }
     }
 
@@ -42,8 +49,8 @@ namespace ProbablyStolenTogether.Patches
     {
         private static bool Prefix()
         {
-            if (!CoopSession.IsClient) return true;
-            CoopLog.Info("客机联机中，跳过初始存档（PlayerStore.InitialSave）");
+            if (!CoopSession.IsClient && !Sync.CoopWorld.IsClientWorld) return true;
+            CoopLog.Info("客机：跳过初始存档（PlayerStore.InitialSave）");
             return false;
         }
     }

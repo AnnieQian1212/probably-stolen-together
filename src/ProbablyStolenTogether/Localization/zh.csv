@@ -73,7 +73,7 @@ status_not_connected,未联机
 status_local_ips,本机地址（把其中一个告诉 P2）：
 # {0} 对方编号  {1} 对方名字  {2} 对方所在画面  {3} 延迟毫秒
 status_partner,对方：P{0} {1}，在{2}，延迟 {3} ms
-status_client_note,阶段 1 只同步光标。你可以自己读一个存档进店里看对方的光标；联机期间客机不会写入存档。
+status_client_note,联机中。你的操作会交给主机执行，联机期间不会写入你的存档。
 btn_close_room,关闭房间
 btn_disconnect,断开
 
@@ -187,3 +187,86 @@ cfg_dump_key,导出联机状态（开发版）
 dev_dump_saved,联机状态已导出：{0}
 # {0} 错误信息
 dev_dump_failed,导出联机状态失败：{0}
+
+# ── 投票 ──
+vote_title,提议
+btn_agree,同意
+btn_refuse,拒绝
+# {0} 发起的人
+vote_close_shop,{0} 想关店
+vote_go_outside,{0} 想出门
+vote_return,{0} 想回店里
+# {0} 发起的人  {1} 地点
+vote_travel,{0} 想去 {1}
+# {0} 对方名字
+toast_vote_waiting,等 {0} 回复…
+toast_vote_rejected,{0} 拒绝了
+toast_vote_busy,还有一个提议没回复
+
+# ── 出门 ──
+backpack_title,选背包
+backpack_none,不带背包
+choice_first_wins,谁先选就用谁的。
+# {0} 对方名字  {1} 背包
+toast_backpack_chosen,{0} 选了 {1}
+toast_backpack_need_gun,得带一个装着枪的背包
+toast_cannot_buy,买不了
+
+# ── 结算和换日 ──
+toast_you_ready,你准备好了
+toast_you_not_ready,已取消准备
+# {0} 对方名字
+toast_waiting_ready,等 {0} 准备
+toast_night_running,主机正在结算这一天…
+toast_new_day_sync,新的一天，正在同步…
+toast_receiving_world,正在接收主机的店…
+toast_world_failed,载入主机的店失败，请看日志
+
+# ── 对话和议价 ──
+# {0} 谁  {1} 选项
+toast_choice_made,{0} 选了：{1}
+# {0} 谁  {1} 点了什么
+toast_nego_click,{0}：{1}
+# {0} 谁
+toast_nego_owned,这一轮由 {0} 议价
+toast_nego_owned_short,这一轮不归你
+# {0} 谁
+hud_nego_owner,议价：{0}
+nego_sell,出售
+nego_buy,购买
+nego_wholesale,接受批发
+nego_accept,接受
+nego_confirm_yes,确认
+nego_confirm_no,取消
+nego_switch_offer,换一个报价
+# {0} 物品名
+nego_pick_item,选中 {0}
+# {0} 议价方式  {1} 百分比
+nego_bargain,议价 {0} {1}%
+
+# ── 物品和窗口 ──
+# {0} 物品名
+hud_holding,拿着 {0}
+# {0} 谁
+toast_item_held_by,{0} 正拿着它
+toast_item_held,有人正拿着它
+# {0} 谁  {1} 打开的东西
+corner_partner_viewing,{0} 在看：{1}
+list_separator,、
+panel_phone,电话
+panel_pc,电脑
+panel_notebook,笔记本
+panel_inspection,鉴定
+
+# ── 断线 ──
+wait_title,等待重连
+wait_header,P2 掉线了，等待重连
+# {0} 秒数
+wait_countdown,还剩 {0} 秒
+btn_stop_waiting,不等了，继续玩
+toast_continue_solo,继续单人玩，P2 之后还能重新加入
+toast_host_left_menu,主机断开了，正在回主菜单…
+toast_join_from_menu,回到主菜单再加入
+toast_host_only,这个操作暂时只有主机能做
+# {0} 对方名字
+toast_request_rejected,{0} 那边没执行

@@ -65,6 +65,32 @@ namespace ProbablyStolenTogether.Debugging
             sb.AppendLine("mods:");
             foreach (var m in ModInventory.CollectLocal())
                 sb.AppendLine($"  {m.Id} v{m.Version}{(m.FromWorkshop ? $" workshop={m.WorkshopId}" : " local")}");
+
+            if (!CoopWorld.InStoreScene) return sb.ToString();
+            try
+            {
+                var s = PlayerStore.Instance;
+                var c = Checksums.Compute();
+                sb.AppendLine($"world: clientWorld={CoopWorld.IsClientWorld} worldLoaded={CoopWorld.WorldLoaded} remoteReady={CoopWorld.RemoteWorldReady} hostWaiting={DisconnectFlow.HostWaiting}");
+                sb.AppendLine($"store: phase={s.storeState} day={StoreStation.Instance.dayCounter} cash={s.playerCash} stamps={s.commissaryData?.redeemedCredit} visitsLeft={s.visitLeftTonight}");
+                sb.AppendLine($"checksum: money={c.Money:X8} phase={c.Phase:X8} items={c.Items:X8} customer={c.Customer:X8}");
+                var cur = s.currentClientInstance?.GetClientBlueprint();
+                sb.AppendLine($"customer: {(cur == null ? "-" : $"{cur.identifier} '{cur.displayName}' intent={cur.clientIntent} budget={cur.GetBudget()}")} queue={s.storeClientManager?.clientStack?.Count}");
+                sb.AppendLine($"negotiationOwner: {StoreFlow.NegotiationOwner}  ready: P1={StoreFlow.ReadyP1} P2={StoreFlow.ReadyP2}");
+                sb.AppendLine("items: (uniqueId identifier ×count @inventory x,y o f stateHash)");
+                int n = 0;
+                CoopWorld.ForEachItem((item, inv, r) =>
+                {
+                    if (++n > 3000) return;
+                    CoopWorld.ReadPos(item, out int x, out int y, out int o, out bool f);
+                    sb.AppendLine($"  {item.uniqueId} {item.identifier} ×{item.unitCount} @{r} {x},{y} o{o} {(f ? "F" : "-")} {ItemSync.StateHash(item):X8}");
+                });
+                if (n > 3000) sb.AppendLine($"  …共 {n} 件，只列出前 3000 件");
+            }
+            catch (Exception e)
+            {
+                sb.AppendLine("（读取店铺状态出错：" + e.Message + "）");
+            }
             return sb.ToString();
         }
     }

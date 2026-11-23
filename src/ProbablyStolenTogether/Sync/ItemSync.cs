@@ -1,0 +1,801 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HarmonyLib;
+using ProbablyStolenTogether.Net;
+using UnityEngine;
+
+namespace ProbablyStolenTogether.Sync
+{
+    /// <summary>
+    /// 物品同步（主机权威 + 状态收敛）：
+    /// 主机：定期扫描所有格子（含容器），格子内容变了就发 InvState；新物品或内部状态（数量、标签、特征）变了就发 ItemData。
+    /// 客机：按 InvState 把物品挪到主机的位置；缺的物品向主机要；主机那里已经没有的物品删掉。
+    ///      客机自己的拖放不直接移动物品，而是发请求给主机，主机用游戏自己的格子规则校验后执行。
+    /// 抓取物品先向主机申请锁定（先到先得）；有人掉线时他锁定的物品自动释放（物品在拖动时本来就没离开原位）。
+    /// </summary>
+    internal static class ItemSync
+    {
+        private const float SweepInterval = 0.4f;
+        private const float OrphanGrace = 1.5f;
+
+        // ───── 主机 ─────
+        private static readonly Dictionary<InvRef, uint> SentInvHash = new Dictionary<InvRef, uint>();
+        private static readonly Dictionary<int, uint> SentItemHash = new Dictionary<int, uint>();
+        private static float _nextSweep;
+        /// <summary>主机：谁拿着哪件物品（物品 uniqueId → 玩家编号）。</summary>
+        private static readonly Dictionary<int, int> Holders = new Dictionary<int, int>();
+
+        // ───── 客机 ─────
+        private struct HostLoc { public InvRef Inv; public ItemSlot Slot; }
+        private static readonly Dictionary<int, HostLoc> HostLocations = new Dictionary<int, HostLoc>();
+        private static readonly Dictionary<int, float> Orphans = new Dictionary<int, float>();
+        private static readonly Dictionary<InvRef, InvStateMsg> PendingInv = new Dictionary<InvRef, InvStateMsg>();
+        private static readonly Dictionary<int, GameItem> Parked = new Dictionary<int, GameItem>();
+        private static readonly HashSet<int> Requested = new HashSet<int>();
+        private static readonly List<int> RequestQueue = new List<int>();
+        private static float _nextOrphanCheck, _nextRequestFlush;
+
+        // ───── 双方：手上拿着的物品 ─────
+        public static GameItem LocalHeld { get; private set; }
+        private static ItemMouseDragHandler _dragHandler;
+        public static int RemoteHeldId { get; private set; }
+        public static string RemoteHeldLabel { get; private set; } = "";
+        private static float _nextHeldSend;
+
+        public static void Init()
+        {
+            CoopSession.On(MsgType.InvState, m => ClientApplyInv((InvStateMsg)m));
+            CoopSession.On(MsgType.ItemData, m => ClientApplyItem((ItemDataMsg)m));
+            CoopSession.On(MsgType.ItemRequest, m => HostSendItems(((ItemRequestMsg)m).Ids));
+            CoopSession.On(MsgType.LockResult, m => ClientLockResult((LockResultMsg)m));
+            CoopSession.On(MsgType.HeldItem, m =>
+            {
+                var h = (HeldItemMsg)m;
+                RemoteHeldId = h.UniqueId;
+                RemoteHeldLabel = h.Label ?? "";
+            });
+            CoopSession.RemoteLeft += _ =>
+            {
+                // 掉线方手里的物品：主机释放锁定（物品没离开原位，自动"回到原来的位置"）
+                foreach (var id in Holders.Where(kv => kv.Value != CoopWorld.LocalPlayer).Select(kv => kv.Key).ToList()) Holders.Remove(id);
+                RemoteHeldId = 0;
+            };
+            CoopSession.Connected += () => { RemoteHeldId = 0; Holders.Clear(); };
+        }
+
+        public static void Update()
+        {
+            if (CoopWorld.HostActive) HostUpdate();
+            else if (CoopWorld.ClientActive) ClientUpdate();
+            SendHeld();
+        }
+
+        // ═════════════ 主机 ═════════════
+
+        public static void OnRemoteWorldReady()
+        {
+            // 客机刚从快照载入：认为它和我此刻一致，记下当前的格子和物品状态，之后只发变化
+            SentInvHash.Clear();
+            SentItemHash.Clear();
+            Holders.Clear();
+            try
+            {
+                CoopWorld.ForEachItem((item, inv, r) => SentItemHash[item.uniqueId] = StateHash(item));
+            }
+            catch (Exception e) { CoopLog.Warn("记录物品状态失败: " + e.Message); }
+            _nextSweep = 0f; // 下一帧做一次完整的格子发送，纠正快照生成后到现在的变化
+        }
+
+        private static void HostUpdate()
+        {
+            float now = Time.unscaledTime;
+            if (now < _nextSweep) return;
+            _nextSweep = now + SweepInterval;
+            try { Sweep(); }
+            catch (Exception e) { CoopLog.Error("物品同步扫描出错: " + e); }
+        }
+
+        private static void Sweep()
+        {
+            var byInv = new Dictionary<InvRef, List<ItemSlot>>();
+            var newOrChanged = new List<GameItem>();
+            var seenIds = new HashSet<int>();
+
+            foreach (var (r, inv) in CoopWorld.FixedInventories())
+                if (inv != null && !byInv.ContainsKey(r)) byInv[r] = new List<ItemSlot>();
+
+            CoopWorld.ForEachItem((item, inv, r) =>
+            {
+                if (!byInv.TryGetValue(r, out var list)) byInv[r] = list = new List<ItemSlot>();
+                CoopWorld.ReadPos(item, out int x, out int y, out int o, out bool f);
+                uint h = StateHash(item);
+                list.Add(new ItemSlot { UniqueId = item.uniqueId, X = (short)x, Y = (short)y, Orientation = (byte)o, Flipped = f, Count = item.unitCount, StateHash = h, Identifier = item.identifier });
+                seenIds.Add(item.uniqueId);
+                if (!SentItemHash.TryGetValue(item.uniqueId, out uint sent) || sent != h) newOrChanged.Add(item);
+            });
+
+            // 新物品、内部状态变了的物品：先发完整数据。容器连同里面的东西一起编码，所以祖先已经要发的物品不再单独发
+            var changedIds = new HashSet<int>(newOrChanged.Select(i => i.uniqueId));
+            foreach (var item in newOrChanged)
+            {
+                SentItemHash[item.uniqueId] = StateHash(item);
+                if (HasAncestorIn(item, changedIds)) continue;
+                SendItem(item);
+            }
+
+            // 格子内容变了就发
+            foreach (var kv in byInv)
+            {
+                uint h = InvHash(kv.Value);
+                if (SentInvHash.TryGetValue(kv.Key, out uint sent) && sent == h) continue;
+                SentInvHash[kv.Key] = h;
+                CoopSession.Send(new InvStateMsg { Inv = kv.Key, Items = kv.Value }, Delivery.Reliable);
+            }
+
+            // 容器被销毁时，它的格子从扫描里消失：发一个空列表让客机清掉
+            foreach (var r in SentInvHash.Keys.ToList())
+            {
+                if (byInv.ContainsKey(r)) continue;
+                SentInvHash.Remove(r);
+                if (r.Kind == InvRef.Container)
+                    CoopSession.Send(new InvStateMsg { Inv = r, Items = new List<ItemSlot>() }, Delivery.Reliable);
+            }
+            foreach (int id in SentItemHash.Keys.ToList())
+                if (!seenIds.Contains(id)) SentItemHash.Remove(id);
+        }
+
+        private static bool HasAncestorIn(GameItem item, HashSet<int> ids)
+        {
+            var inv = item.parentInventory;
+            for (int depth = 0; inv != null && depth < 10; depth++)
+            {
+                var owner = GraphUtils.FindParentType<GameItem>(inv);
+                if (owner == null || owner == item) return false;
+                if (ids.Contains(owner.uniqueId)) return true;
+                inv = owner.parentInventory;
+            }
+            return false;
+        }
+
+        private static void HostSendItems(List<int> ids)
+        {
+            if (!CoopSession.IsHost) return;
+            var index = CoopWorld.BuildIndex();
+            foreach (int id in ids)
+                if (index.TryGetValue(id, out var item)) SendItem(item);
+        }
+
+        /// <summary>用游戏自己的 EncodeItem 编码物品（含容器内容），物品特征另外用 ES3 序列化。</summary>
+        private static void SendItem(GameItem item)
+        {
+            try
+            {
+                var store = PlayerStore.Instance;
+                if (store.savedItemFeatureList == null) store.savedItemFeatureList = new List<ItemFeature>();
+                int before = store.savedItemFeatureList.Count;
+                string json = store.EncodeItem(item);
+                var features = store.savedItemFeatureList.Skip(before).ToList();
+                store.savedItemFeatureList.RemoveRange(before, store.savedItemFeatureList.Count - before);
+                byte[] fbytes = features.Count > 0 ? ES3.Serialize<List<ItemFeature>>(features) : new byte[0];
+                CoopSession.Send(new ItemDataMsg { UniqueId = item.uniqueId, Json = json, Features = fbytes }, Delivery.Reliable);
+            }
+            catch (Exception e)
+            {
+                CoopLog.Warn($"编码物品 {item?.identifier}#{item?.uniqueId} 失败: {e.Message}");
+            }
+        }
+
+        // ───── 校验值 ─────
+
+        private static readonly AccessTools.FieldRef<ItemFeature, bool> FeatureExposed = AccessTools.FieldRefAccess<ItemFeature, bool>("isFeatureExposed");
+        private static readonly AccessTools.FieldRef<ItemFeature, bool> FeatureDiscovered = AccessTools.FieldRefAccess<ItemFeature, bool>("isFeatureDiscovered");
+
+        public static bool IsFeatureDiscovered(ItemFeature f) => FeatureDiscovered(f);
+        public static void SetFeatureDiscovered(ItemFeature f, bool v) => FeatureDiscovered(f) = v;
+
+        /// <summary>物品自身的状态（不含位置，不含容器内容）：标识、数量、标签、特征。</summary>
+        public static uint StateHash(GameItem item)
+        {
+            uint h = 2166136261;
+            h = Fnv(h, item.identifier);
+            h = Fnv(h, item.unitCount);
+            try
+            {
+                var dict = item.state?.dict;
+                if (dict != null)
+                {
+                    foreach (var kv in dict.OrderBy(k => k.Key, StringComparer.Ordinal))
+                    {
+                        var t = kv.Value;
+                        if (t == null) continue;
+                        h = Fnv(h, kv.Key);
+                        h = Fnv(h, t.valueEnabled ? 1 : 0);
+                        h = Fnv(h, t.valueInt);
+                        h = Fnv(h, t.valueLong.GetHashCode());
+                        h = Fnv(h, t.valueFloat.GetHashCode());
+                        h = Fnv(h, t.valueBool ? 1 : 0);
+                        h = Fnv(h, t.GetString());
+                    }
+                }
+                var feats = item.itemFeatures;
+                if (feats != null)
+                {
+                    h = Fnv(h, feats.Count);
+                    foreach (var f in feats)
+                    {
+                        if (f == null) continue;
+                        h = Fnv(h, f.identifier);
+                        h = Fnv(h, (int)f.featureType);
+                        h = Fnv(h, (int)f.valueStage);
+                        h = Fnv(h, FeatureExposed(f) ? 1 : 0);
+                        h = Fnv(h, FeatureDiscovered(f) ? 1 : 0);
+                        h = Fnv(h, f.isExposing ? 1 : 0);
+                        h = Fnv(h, f.isDisabled ? 1 : 0);
+                        h = Fnv(h, f.customIntValue1);
+                    }
+                }
+            }
+            catch { }
+            return h;
+        }
+
+        private static uint InvHash(List<ItemSlot> items)
+        {
+            uint h = 2166136261;
+            foreach (var s in items.OrderBy(i => i.UniqueId))
+            {
+                h = Fnv(h, s.UniqueId); h = Fnv(h, s.X); h = Fnv(h, s.Y); h = Fnv(h, s.Orientation);
+                h = Fnv(h, s.Flipped ? 1 : 0); h = Fnv(h, s.Count); h = Fnv(h, (int)s.StateHash);
+            }
+            return h;
+        }
+
+        internal static uint Fnv(uint h, int v)
+        {
+            unchecked
+            {
+                for (int i = 0; i < 4; i++) { h ^= (byte)(v >> (i * 8)); h *= 16777619; }
+            }
+            return h;
+        }
+
+        internal static uint Fnv(uint h, string s)
+        {
+            if (s == null) return Fnv(h, -1);
+            unchecked
+            {
+                foreach (char c in s) { h ^= c; h *= 16777619; }
+            }
+            return Fnv(h, s.Length);
+        }
+
+        /// <summary>整店物品的校验值（调试用）：所有物品的 id、所在格子、位置、数量。</summary>
+        public static uint WorldItemsHash()
+        {
+            var entries = new List<(int id, InvRef r, int x, int y, int o, bool f, int c)>();
+            CoopWorld.ForEachItem((item, inv, r) =>
+            {
+                CoopWorld.ReadPos(item, out int x, out int y, out int o, out bool f);
+                entries.Add((item.uniqueId, r, x, y, o, f, item.unitCount));
+            });
+            uint h = 2166136261;
+            foreach (var e in entries.OrderBy(e => e.id))
+            {
+                h = Fnv(h, e.id); h = Fnv(h, e.r.Kind); h = Fnv(h, e.r.Owner); h = Fnv(h, e.x); h = Fnv(h, e.y); h = Fnv(h, e.o); h = Fnv(h, e.f ? 1 : 0); h = Fnv(h, e.c);
+            }
+            return h;
+        }
+
+        // ───── 主机：执行客机的移动请求 ─────
+
+        public static void HostHandleRequest(RequestMsg req)
+        {
+            switch (req.Kind)
+            {
+                case RequestKind.MoveItem: HostMove(req); break;
+                case RequestKind.StackItem: HostStack(req); break;
+                case RequestKind.GrabItem: HostGrab(req.A); break;
+                case RequestKind.ReleaseItem: if (Holders.TryGetValue(req.A, out int p) && p == 2) Holders.Remove(req.A); break;
+            }
+        }
+
+        private static void HostMove(RequestMsg req)
+        {
+            var item = CoopWorld.FindItem(req.A);
+            var inv = CoopWorld.Resolve(new InvRef((byte)req.B, req.C));
+            RequestMsg.UnpackPos(req.D, out int x, out int y, out int o, out bool f);
+            int amount = req.E;
+            if (item == null || inv == null)
+            {
+                CoopLog.Warn($"P2 的移动请求无效：物品 {req.A} 或格子 {req.B}:{req.C} 不存在");
+                ForceResend(item);
+                return;
+            }
+            if (Holders.TryGetValue(item.uniqueId, out int holder) && holder != 2)
+            {
+                CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_item_held");
+                ForceResend(item);
+                return;
+            }
+            try
+            {
+                var shape = new GridShapeBuilder(item.modifiedShape).SetTransform(x, y, f, o).Build();
+                if (amount <= 0) amount = item.unitCount;
+                var marker = inv.TryInventorySlot(item, amount, shape, null);
+                if (marker == null || !marker.IsValid())
+                {
+                    // 放不下（例如被先到的人占了格子）：物品留在原位
+                    ForceResend(item);
+                    return;
+                }
+                using (CoopWorld.AsActor(2))
+                    marker.TryAcceptOnce(amount);
+            }
+            catch (Exception e)
+            {
+                CoopLog.Error($"执行 P2 的移动请求出错: {e}");
+                ForceResend(item);
+            }
+        }
+
+        private static void HostStack(RequestMsg req)
+        {
+            var item = CoopWorld.FindItem(req.A);
+            var target = CoopWorld.FindItem(req.B);
+            if (item == null || target == null || item == target || item.identifier != target.identifier) { ForceResend(item); return; }
+            int amount = req.E <= 0 ? item.unitCount : Math.Min(req.E, item.unitCount);
+            using (CoopWorld.AsActor(2))
+                SlotMarker.StackItemUnchecked(item, target, amount);
+        }
+
+        private static void HostGrab(int id)
+        {
+            bool granted = !Holders.TryGetValue(id, out int holder) || holder == 2;
+            if (granted) Holders[id] = 2;
+            CoopSession.Send(new LockResultMsg { UniqueId = id, Granted = granted, Holder = granted ? 2 : holder }, Delivery.Reliable);
+        }
+
+        /// <summary>请求没执行成功：让下一次扫描重新发这个物品所在的格子，客机那边会被纠正回原位。</summary>
+        private static void ForceResend(GameItem item)
+        {
+            if (item == null) { SentInvHash.Clear(); return; }
+            var r = CoopWorld.RefOf(item.parentInventory);
+            if (r.IsValid) SentInvHash.Remove(r);
+            _nextSweep = 0f;
+        }
+
+        /// <summary>主机本地开始拖动：如果 P2 正拿着它，不让拖。</summary>
+        internal static bool HostMayGrab(GameItem item)
+        {
+            if (item == null || !CoopWorld.HostActive) return true;
+            if (Holders.TryGetValue(item.uniqueId, out int holder) && holder == 2)
+            {
+                UI.Overlay.Toast(L.T("toast_item_held_by", CoopSession.Remote?.Name ?? "P2"), 2f);
+                return false;
+            }
+            Holders[item.uniqueId] = 1;
+            return true;
+        }
+
+        internal static void HostReleased(GameItem item)
+        {
+            if (item != null && Holders.TryGetValue(item.uniqueId, out int h) && h == 1) Holders.Remove(item.uniqueId);
+        }
+
+        // ═════════════ 客机 ═════════════
+
+        public static void OnLocalWorldLoaded()
+        {
+            HostLocations.Clear();
+            Orphans.Clear();
+            PendingInv.Clear();
+            Parked.Clear();
+            Requested.Clear();
+            RequestQueue.Clear();
+            LocalHeld = null;
+        }
+
+        private static void ClientUpdate()
+        {
+            float now = Time.unscaledTime;
+            if (now >= _nextRequestFlush && RequestQueue.Count > 0)
+            {
+                _nextRequestFlush = now + 0.2f;
+                CoopSession.Send(new ItemRequestMsg { Ids = new List<int>(RequestQueue) }, Delivery.Reliable);
+                RequestQueue.Clear();
+            }
+            if (now >= _nextOrphanCheck)
+            {
+                _nextOrphanCheck = now + 0.5f;
+                try { CleanupOrphans(now); }
+                catch (Exception e) { CoopLog.Warn("清理多余物品出错: " + e.Message); }
+            }
+        }
+
+        private static void RequestItem(int id)
+        {
+            if (Requested.Add(id)) RequestQueue.Add(id);
+        }
+
+        private static void ClientApplyInv(InvStateMsg m)
+        {
+            if (!CoopSession.IsClient || !CoopWorld.WorldLoaded) return;
+            var index = CoopWorld.BuildIndex();
+            var inv = CoopWorld.Resolve(m.Inv, index);
+            if (inv == null)
+            {
+                // 容器还没到：先记下，等容器物品到了再应用
+                if (m.Inv.Kind == InvRef.Container) { PendingInv[m.Inv] = m; RequestItem(m.Inv.Owner); }
+                return;
+            }
+            PendingInv.Remove(m.Inv);
+            StoreFlow.MarkTabletDirty();
+            float now = Time.unscaledTime;
+            var listed = new HashSet<int>();
+
+            using (CoopWorld.Apply())
+            {
+                foreach (var slot in m.Items)
+                {
+                    listed.Add(slot.UniqueId);
+                    HostLocations[slot.UniqueId] = new HostLoc { Inv = m.Inv, Slot = slot };
+                    Orphans.Remove(slot.UniqueId);
+                    if (!index.TryGetValue(slot.UniqueId, out var item) && !Parked.TryGetValue(slot.UniqueId, out item))
+                    {
+                        RequestItem(slot.UniqueId);
+                        continue;
+                    }
+                    if (Parked.Remove(slot.UniqueId) || NeedsMove(item, inv, slot)) MoveLocal(item, inv, slot);
+                    if (item.unitCount != slot.Count)
+                    {
+                        item.unitCount = slot.Count;
+                        try { item.Validate(); } catch { }
+                    }
+                    if (StateHash(item) != slot.StateHash) RequestItem(slot.UniqueId);
+                }
+            }
+
+            // 这个格子里有、但主机列表里没有的物品：等一会儿，看它是不是被挪去别的格子了
+            List<GameItem> current;
+            try { current = inv.childItems; } catch { current = new List<GameItem>(); }
+            foreach (var item in current)
+            {
+                if (item == null || listed.Contains(item.uniqueId)) continue;
+                if (!Orphans.ContainsKey(item.uniqueId)) Orphans[item.uniqueId] = now;
+                if (HostLocations.TryGetValue(item.uniqueId, out var loc) && loc.Inv.Equals(m.Inv)) HostLocations.Remove(item.uniqueId);
+            }
+        }
+
+        private static bool NeedsMove(GameItem item, GameInventory inv, ItemSlot slot)
+        {
+            if (!ReferenceEquals(item.parentInventory, inv)) return true;
+            CoopWorld.ReadPos(item, out int x, out int y, out int o, out bool f);
+            return x != slot.X || y != slot.Y || o != slot.Orientation || f != slot.Flipped;
+        }
+
+        private static void MoveLocal(GameItem item, GameInventory inv, ItemSlot slot)
+        {
+            try
+            {
+                item.parentInventory?.Expel(item);
+                item.modifiedShape = new GridShapeBuilder(item.modifiedShape).SetTransform(slot.X, slot.Y, slot.Flipped, slot.Orientation);
+                if (!inv.UncheckedAccept(item))
+                {
+                    CoopLog.Warn($"客机放置物品失败: {item.identifier}#{item.uniqueId} → {CoopWorld.RefOf(inv)} ({slot.X},{slot.Y})");
+                    Parked[item.uniqueId] = item;
+                }
+            }
+            catch (Exception e)
+            {
+                CoopLog.Warn($"客机移动物品出错 {item?.identifier}#{item?.uniqueId}: {e.Message}");
+            }
+        }
+
+        private static void ClientApplyItem(ItemDataMsg m)
+        {
+            if (!CoopSession.IsClient || !CoopWorld.WorldLoaded) return;
+            Requested.Remove(m.UniqueId);
+            StoreFlow.MarkTabletDirty();
+            using (CoopWorld.Apply())
+            {
+                var index = CoopWorld.BuildIndex();
+                GameInventory oldInv = null;
+                ItemSlot? oldSlot = null;
+                if (index.TryGetValue(m.UniqueId, out var existing) || Parked.TryGetValue(m.UniqueId, out existing))
+                {
+                    oldInv = existing.parentInventory;
+                    CoopWorld.ReadPos(existing, out int ox, out int oy, out int oo, out bool of);
+                    oldSlot = new ItemSlot { UniqueId = m.UniqueId, X = (short)ox, Y = (short)oy, Orientation = (byte)oo, Flipped = of, Count = existing.unitCount };
+                    DestroyLocal(existing, alsoChildren: true);
+                    Parked.Remove(m.UniqueId);
+                }
+
+                GameItem item;
+                try { item = Decode(m); }
+                catch (Exception e)
+                {
+                    CoopLog.Warn($"解码物品 #{m.UniqueId} 失败: {e.Message}");
+                    return;
+                }
+                if (item == null) return;
+
+                if (HostLocations.TryGetValue(m.UniqueId, out var loc))
+                {
+                    var inv = CoopWorld.Resolve(loc.Inv);
+                    if (inv != null) { MoveLocal(item, inv, loc.Slot); }
+                    else Parked[m.UniqueId] = item;
+                }
+                else if (oldInv != null && oldSlot.HasValue)
+                {
+                    MoveLocal(item, oldInv, oldSlot.Value);
+                }
+                else
+                {
+                    Parked[m.UniqueId] = item;
+                }
+
+                // 容器带进来的子物品如果在别处已经有同 id 的旧副本，删掉旧的
+                RemoveDuplicatesOf(item);
+
+                // 这件物品是容器：之前没法应用的格子状态现在可以应用了
+                var key = new InvRef(InvRef.Container, m.UniqueId);
+                if (PendingInv.TryGetValue(key, out var pending)) ClientApplyInv(pending);
+            }
+        }
+
+        /// <summary>和 PlayerStore.DecodeSaveItem 一样的解码和读档修复步骤，再把物品特征挂回去。</summary>
+        private static GameItem Decode(ItemDataMsg m)
+        {
+            var root = SaveManager.DecodeNodes(JsonUtility.FromJson<SaveState>(m.Json).saveItems);
+            if (root == null) return null;
+            foreach (var it in GraphUtils.FindAllChildrenType<GameItem>(root))
+            {
+                MachineHelper.LoadUpgrade(it);
+                SpriteHelper.UpdateWaterContainerSprite(it);
+                GeneralHelper.LoadLockItem(it);
+                PlantTraitList.LoadEdibleProduce(it);
+                PlantTraitList.LoadTasteFeature(it);
+                GeneralHelper.LoadNonOwnedToolTag(it);
+                GeneralHelper.LoadImportantStoryItemTag(it);
+                GeneralHelper.LoadHazardousWasteTag(it);
+                ScavHelper.LoadScavTokenTag(it);
+                LockHelper.LoadLockedContainer(it);
+                MachineBrokenHelper.LoadBrokenMachine(it);
+                MachineHelper.OnLoad(it);
+                MachineTurboBoosterAdv.LoadTurboBoostEligibleTag(it);
+                CurrentConverterHelper.OnLoad(it);
+                it.onLoaded?.Invoke(it);
+            }
+            if (m.Features != null && m.Features.Length > 0)
+            {
+                var features = ES3.Deserialize<List<ItemFeature>>(m.Features);
+                var byId = new Dictionary<int, GameItem>();
+                foreach (var it in GraphUtils.FindAllChildrenType<GameItem>(root))
+                    if (!byId.ContainsKey(it.uniqueId)) byId[it.uniqueId] = it;
+                if (!byId.ContainsKey(root.uniqueId)) byId[root.uniqueId] = root;
+                foreach (var it in byId.Values) it.RemoveAllFeature();
+                foreach (var f in features)
+                    if (f != null && byId.TryGetValue(f.parentItemUniqueId, out var owner)) owner.itemFeatures.Add(f);
+            }
+            return root;
+        }
+
+        private static void RemoveDuplicatesOf(GameItem root)
+        {
+            var mine = new HashSet<GameItem>();
+            var ids = new HashSet<int>();
+            mine.Add(root);
+            ids.Add(root.uniqueId);
+            foreach (var it in GraphUtils.FindAllChildrenType<GameItem>(root)) { mine.Add(it); ids.Add(it.uniqueId); }
+            var extras = new List<GameItem>();
+            CoopWorld.ForEachItem((it, inv, r) => { if (ids.Contains(it.uniqueId) && !mine.Contains(it)) extras.Add(it); });
+            foreach (var it in Parked.Values) if (ids.Contains(it.uniqueId) && !mine.Contains(it)) extras.Add(it);
+            foreach (var it in extras)
+            {
+                CoopLog.Info($"删除重复的物品副本 {it.identifier}#{it.uniqueId}");
+                Parked.Remove(it.uniqueId);
+                DestroyLocal(it, alsoChildren: true);
+            }
+        }
+
+        private static void DestroyLocal(GameItem item, bool alsoChildren)
+        {
+            try
+            {
+                item.parentInventory?.Expel(item);
+                item.Destroy();
+            }
+            catch (Exception e)
+            {
+                CoopLog.Warn($"客机删除物品出错 {item?.identifier}#{item?.uniqueId}: {e.Message}");
+            }
+        }
+
+        private static void CleanupOrphans(float now)
+        {
+            if (Orphans.Count == 0) return;
+            var index = CoopWorld.BuildIndex();
+            using (CoopWorld.Apply())
+            {
+                foreach (var kv in Orphans.ToList())
+                {
+                    if (now - kv.Value < OrphanGrace) continue;
+                    Orphans.Remove(kv.Key);
+                    if (!index.TryGetValue(kv.Key, out var item)) continue;
+                    if (LocalHeld != null && LocalHeld.uniqueId == kv.Key) continue;
+                    if (HostLocations.TryGetValue(kv.Key, out var loc))
+                    {
+                        var inv = CoopWorld.Resolve(loc.Inv, index);
+                        if (inv != null && NeedsMove(item, inv, loc.Slot)) MoveLocal(item, inv, loc.Slot);
+                    }
+                    else
+                    {
+                        // 主机那里已经没有这件物品了（卖掉、用掉，或者是客机本地误生成的）
+                        DestroyLocal(item, alsoChildren: true);
+                    }
+                }
+            }
+        }
+
+        // ───── 客机：把拖放变成请求 ─────
+
+        internal static bool ClientInterceptsMoves => CoopWorld.ClientActive && !CoopWorld.Applying && !Snapshot.ClientLoading;
+
+        internal static void ClientRequestMove(GameItem item, GameInventory target, GridShapeBuilder shape, int amount)
+        {
+            var r = CoopWorld.RefOf(target);
+            if (item == null || !r.IsValid)
+            {
+                CoopLog.Warn($"客机移动请求无法定位格子：{item?.identifier} → {target}");
+                return;
+            }
+            int pos = RequestMsg.PackPos(shape.minX, shape.minY, shape.orientation, shape.flipped);
+            CoopWorld.SendRequest(RequestKind.MoveItem, a: item.uniqueId, b: r.Kind, c: r.Owner, d: pos, e: amount);
+        }
+
+        internal static void ClientRequestStack(GameItem item, GameItem target, int amount)
+        {
+            if (item == null || target == null) return;
+            CoopWorld.SendRequest(RequestKind.StackItem, a: item.uniqueId, b: target.uniqueId, e: amount);
+        }
+
+        // ───── 拿在手上的物品 ─────
+
+        internal static void OnLocalDragStart(ItemMouseDragHandler handler, GameItem item)
+        {
+            LocalHeld = item;
+            _dragHandler = handler;
+            if (CoopWorld.ClientActive && item != null) CoopWorld.SendRequest(RequestKind.GrabItem, a: item.uniqueId);
+        }
+
+        internal static void OnLocalDragEnd(GameItem item)
+        {
+            if (CoopWorld.ClientActive && item != null) CoopWorld.SendRequest(RequestKind.ReleaseItem, a: item.uniqueId);
+            if (CoopSession.IsHost) HostReleased(item);
+            LocalHeld = null;
+            _dragHandler = null;
+        }
+
+        private static readonly System.Reflection.MethodInfo EndDragMethod = AccessTools.Method(typeof(ItemMouseDragHandler), "EndDrag");
+
+        private static void ClientLockResult(LockResultMsg m)
+        {
+            if (m.Granted || LocalHeld == null || LocalHeld.uniqueId != m.UniqueId) return;
+            // 被对方先抓到了：取消本地的拖动
+            UI.Overlay.Toast(L.T("toast_item_held_by", CoopSession.Remote?.Name ?? "P1"), 2f);
+            try
+            {
+                if (_dragHandler != null) EndDragMethod?.Invoke(_dragHandler, new object[] { true });
+            }
+            catch (Exception e) { CoopLog.Warn("取消拖动失败: " + e.Message); }
+            LocalHeld = null;
+        }
+
+        private static int _lastHeldSent = -1;
+
+        private static void SendHeld()
+        {
+            if (!CoopSession.IsConnected) return;
+            float now = Time.unscaledTime;
+            int id = LocalHeld != null ? LocalHeld.uniqueId : 0;
+            if (id == _lastHeldSent && now < _nextHeldSend) return;
+            _nextHeldSend = now + 0.25f;
+            _lastHeldSent = id;
+            string label = "";
+            if (LocalHeld != null)
+            {
+                try { label = LocalHeld.GetDisplayName(); } catch { label = LocalHeld.identifier; }
+            }
+            CoopSession.Send(new HeldItemMsg { UniqueId = id, Label = label }, Delivery.Unreliable);
+        }
+    }
+
+    // ═════════════ 补丁 ═════════════
+
+    // 客机：拖放/快速转移等最终都会走 SlotMarker.TryAcceptOnce → 改成请求
+    [HarmonyPatch(typeof(SlotMarker), nameof(SlotMarker.TryAcceptOnce))]
+    internal static class Items_TryAcceptOnce
+    {
+        private static bool Prefix(SlotMarker __instance, int amount, ref int __result)
+        {
+            if (!ItemSync.ClientInterceptsMoves || __instance.item == null) return true;
+            int n = amount < 0 ? __instance.numTransfer : Math.Min(amount, __instance.numTransfer);
+            if (__instance.targetItem != null)
+                ItemSync.ClientRequestStack(__instance.item, __instance.targetItem, n);
+            else if (__instance.inventory != null && __instance.itemGridShape != null)
+                ItemSync.ClientRequestMove(__instance.item, __instance.inventory, new GridShapeBuilder(__instance.item.modifiedShape).SetTransform(__instance.itemGridShape), n);
+            __result = 0;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(SlotMarker), nameof(SlotMarker.AcceptUnchecked))]
+    internal static class Items_AcceptUnchecked
+    {
+        private static bool Prefix(SlotMarker __instance, ref int __result)
+        {
+            if (!ItemSync.ClientInterceptsMoves || __instance.item == null) return true;
+            if (__instance.inventory != null && __instance.itemGridShape != null)
+                ItemSync.ClientRequestMove(__instance.item, __instance.inventory, new GridShapeBuilder(__instance.item.modifiedShape).SetTransform(__instance.itemGridShape), __instance.item.unitCount);
+            __result = 0;
+            return false;
+        }
+    }
+
+    // 客机：兜底——任何直接放进格子的操作也改成请求（物品会在主机状态到来时回到正确位置）
+    [HarmonyPatch(typeof(GameGridInventory), nameof(GameGridInventory.UncheckedAccept))]
+    internal static class Items_GridUncheckedAccept
+    {
+        private static bool Prefix(GameGridInventory __instance, GameItem item, ref bool __result)
+        {
+            if (!ItemSync.ClientInterceptsMoves || item == null) return true;
+            ItemSync.ClientRequestMove(item, __instance, new GridShapeBuilder(item.modifiedShape), item.unitCount);
+            __result = false;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(GameSlotInventory), nameof(GameSlotInventory.UncheckedAccept))]
+    internal static class Items_SlotUncheckedAccept
+    {
+        private static bool Prefix(GameSlotInventory __instance, GameItem item, ref bool __result)
+        {
+            if (!ItemSync.ClientInterceptsMoves || item == null) return true;
+            ItemSync.ClientRequestMove(item, __instance, new GridShapeBuilder(item.modifiedShape), item.unitCount);
+            __result = false;
+            return false;
+        }
+    }
+
+    // 双方：开始/结束拖动（锁定、手上物品显示）
+    [HarmonyPatch(typeof(ItemMouseDragHandler), "StartDrag")]
+    internal static class Items_StartDrag
+    {
+        private static bool Prefix(GameItemElement ___currentItem)
+        {
+            // 主机：P2 正拿着这件物品时不让拖
+            if (CoopSession.IsHost && !ItemSync.HostMayGrab(___currentItem)) return false;
+            return true;
+        }
+
+        private static void Postfix(ItemMouseDragHandler __instance, GameItemElement ___currentItem, bool ___isDragging)
+        {
+            if (CoopSession.IsConnected && ___isDragging) ItemSync.OnLocalDragStart(__instance, ___currentItem);
+        }
+    }
+
+    [HarmonyPatch(typeof(ItemMouseDragHandler), "EndDrag")]
+    internal static class Items_EndDrag
+    {
+        private static void Prefix(GameItemElement ___currentItem, out GameItem __state)
+        {
+            __state = ___currentItem;
+        }
+
+        private static void Postfix(GameItem __state)
+        {
+            if (CoopSession.IsConnected) ItemSync.OnLocalDragEnd(__state ?? ItemSync.LocalHeld);
+        }
+    }
+}

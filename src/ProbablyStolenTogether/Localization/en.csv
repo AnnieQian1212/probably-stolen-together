@@ -73,7 +73,7 @@ status_not_connected,Not connected
 status_local_ips,This PC's addresses (give one to P2):
 # {0} partner number  {1} partner name  {2} partner's screen  {3} ping ms
 status_partner,"Partner: P{0} {1}, in {2}, {3} ms"
-status_client_note,Stage 1 only syncs cursors. Load any save to see your partner's cursor in the shop; the client never writes saves while connected.
+status_client_note,"Connected. Your actions run on the host, and your own saves are never written while connected."
 btn_close_room,Close room
 btn_disconnect,Disconnect
 
@@ -187,3 +187,86 @@ cfg_dump_key,Dump co-op state (dev build)
 dev_dump_saved,Co-op state saved: {0}
 # {0} error message
 dev_dump_failed,Failed to save co-op state: {0}
+
+# ── Votes ──
+vote_title,Proposal
+btn_agree,Agree
+btn_refuse,Refuse
+# {0} who proposed
+vote_close_shop,{0} wants to close the shop
+vote_go_outside,{0} wants to go out
+vote_return,{0} wants to go back to the shop
+# {0} who  {1} place
+vote_travel,{0} wants to go to {1}
+# {0} partner name
+toast_vote_waiting,Waiting for {0}…
+toast_vote_rejected,{0} said no
+toast_vote_busy,Another proposal is still waiting
+
+# ── Going out ──
+backpack_title,Choose a backpack
+backpack_none,No backpack
+choice_first_wins,Whoever picks first decides.
+# {0} partner name  {1} backpack
+toast_backpack_chosen,{0} chose {1}
+toast_backpack_need_gun,You need a backpack with a gun in it
+toast_cannot_buy,Can't buy that
+
+# ── End of day ──
+toast_you_ready,You're ready
+toast_you_not_ready,Not ready
+# {0} partner name
+toast_waiting_ready,Waiting for {0} to be ready
+toast_night_running,The host is wrapping up the day…
+toast_new_day_sync,"New day, syncing…"
+toast_receiving_world,Receiving the host's shop…
+toast_world_failed,Couldn't load the host's shop. See the log.
+
+# ── Dialogue and deals ──
+# {0} who  {1} choice
+toast_choice_made,{0} chose: {1}
+# {0} who  {1} what
+toast_nego_click,{0}: {1}
+# {0} who
+toast_nego_owned,{0} is handling this deal
+toast_nego_owned_short,This deal isn't yours
+# {0} who
+hud_nego_owner,Deal: {0}
+nego_sell,Sell
+nego_buy,Buy
+nego_wholesale,Accept wholesale
+nego_accept,Accept
+nego_confirm_yes,Confirm
+nego_confirm_no,Cancel
+nego_switch_offer,Switch offer
+# {0} item
+nego_pick_item,Picked {0}
+# {0} bargain type  {1} percent
+nego_bargain,Bargain {0} {1}%
+
+# ── Items and windows ──
+# {0} item
+hud_holding,holding {0}
+# {0} who
+toast_item_held_by,{0} is holding it
+toast_item_held,Someone is holding it
+# {0} who  {1} what is open
+corner_partner_viewing,{0} is looking at: {1}
+list_separator,", "
+panel_phone,Phone
+panel_pc,Computer
+panel_notebook,Notebook
+panel_inspection,Inspection
+
+# ── Disconnects ──
+wait_title,Waiting
+wait_header,P2 disconnected. Waiting for them to reconnect.
+# {0} seconds
+wait_countdown,{0} seconds left
+btn_stop_waiting,Stop waiting and keep playing
+toast_continue_solo,Playing solo. P2 can still rejoin.
+toast_host_left_menu,The host left. Returning to the main menu…
+toast_join_from_menu,Go back to the main menu to join.
+toast_host_only,Only the host can do this for now.
+# {0} partner name
+toast_request_rejected,{0} couldn't do that

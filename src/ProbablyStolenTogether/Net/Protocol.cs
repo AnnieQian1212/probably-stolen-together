@@ -10,7 +10,7 @@ namespace ProbablyStolenTogether.Net
     /// </summary>
     public static class Protocol
     {
-        public const int Version = 1;
+        public const int Version = 2;
 
         /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
         public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
@@ -26,6 +26,28 @@ namespace ProbablyStolenTogether.Net
                 case MsgType.Pong: return new PongMsg();
                 case MsgType.Presence: return new PresenceMsg();
                 case MsgType.Cursor: return new CursorMsg();
+                case MsgType.SnapshotBegin: return new SnapshotBeginMsg();
+                case MsgType.SnapshotChunk: return new SnapshotChunkMsg();
+                case MsgType.WorldReady: return new WorldReadyMsg();
+                case MsgType.StoreState: return new StoreStateMsg();
+                case MsgType.InvState: return new InvStateMsg();
+                case MsgType.ItemData: return new ItemDataMsg();
+                case MsgType.ItemRequest: return new ItemRequestMsg();
+                case MsgType.Request: return new RequestMsg();
+                case MsgType.Event: return new EventMsg();
+                case MsgType.HeldItem: return new HeldItemMsg();
+                case MsgType.LockResult: return new LockResultMsg();
+                case MsgType.Customer: return new CustomerMsg();
+                case MsgType.DialogueLine: return new DialogueLineMsg();
+                case MsgType.DialogueControl: return new DialogueControlMsg();
+                case MsgType.Vote: return new VoteMsg();
+                case MsgType.VoteAnswer: return new VoteAnswerMsg();
+                case MsgType.VoteResult: return new VoteResultMsg();
+                case MsgType.DayFlow: return new DayFlowMsg();
+                case MsgType.WindowMark: return new WindowMarkMsg();
+                case MsgType.Appraised: return new AppraisedMsg();
+                case MsgType.Checksum: return new ChecksumMsg();
+                case MsgType.HostWait: return new HostWaitMsg();
                 default: return null;
             }
         }
@@ -45,6 +67,42 @@ namespace ProbablyStolenTogether.Net
         // 玩家存在感
         Presence = 20,  // 双向，可靠：当前所在画面
         Cursor = 21,    // 双向，不可靠：光标位置
+
+        // 整店快照（加入、换日、重连）
+        SnapshotBegin = 30,  // 主机 → 客机：快照开始（总大小、分片数、原因）
+        SnapshotChunk = 31,  // 主机 → 客机：快照分片
+        WorldReady = 32,     // 客机 → 主机：快照已载入，可以开始发增量
+
+        // 店铺状态
+        StoreState = 40,     // 主机 → 客机：营业阶段、天数、金钱、食品券、外出次数
+        InvState = 41,       // 主机 → 客机：某个格子里有哪些物品、各在哪
+        ItemData = 42,       // 主机 → 客机：一件物品的完整数据（新物品或内部状态变了）
+        ItemRequest = 43,    // 客机 → 主机：缺这些物品的数据
+
+        // 操作
+        Request = 50,        // 客机 → 主机：操作请求（见 RequestKind）
+        Event = 51,          // 主机 → 客机（或双向）：要显示给对方的事件（见 EventKind）
+        HeldItem = 52,       // 双向，不可靠：手上拿着的物品
+        LockResult = 53,     // 主机 → 客机：抓取物品是否成功
+
+        // 顾客和对话
+        Customer = 60,       // 主机 → 客机：当前顾客（进店/离店）
+        DialogueLine = 61,   // 主机 → 客机：一句对话和它的选项
+        DialogueControl = 62,// 主机 → 客机：推进对话（打完字、显示选项、结束）
+
+        // 投票和一天的流程
+        Vote = 70,           // 双向：发起投票
+        VoteAnswer = 71,     // 双向：同意/拒绝
+        VoteResult = 72,     // 主机 → 客机：投票结果
+        DayFlow = 73,        // 主机 → 客机：结算平板打开/关闭、双方准备状态
+
+        // 窗口和鉴定
+        WindowMark = 80,     // 双向：打开/关闭了哪件物品的窗口
+        Appraised = 81,      // 双向：谁鉴定过哪件物品
+
+        // 调试和断线
+        Checksum = 90,       // 双向：关键状态校验值
+        HostWait = 91,       // 主机 → 客机：主机在等待重连（客机掉线后重新加入时用）
     }
 
     public interface IMessage
@@ -277,5 +335,427 @@ namespace ProbablyStolenTogether.Net
             V = r.GetUShort() / 65535f;
             InGameArea = r.GetBool();
         }
+    }
+
+    // ───────────── 整店快照 ─────────────
+
+    public enum SnapshotReason : byte { Join = 1, NewDay = 2, Resync = 3 }
+
+    /// <summary>快照是 PlayerStore + StoreStation 用游戏自己的 ES3 序列化后再 gzip 压缩，分片发送（Steam 可靠包一次最多约 1MB）。</summary>
+    public sealed class SnapshotBeginMsg : IMessage
+    {
+        public MsgType Type => MsgType.SnapshotBegin;
+        public int SnapId;
+        public int TotalBytes;
+        public int ChunkCount;
+        public SnapshotReason Reason;
+        public int Day;
+
+        public void Write(NetWriter w) { w.Put(SnapId); w.Put(TotalBytes); w.Put(ChunkCount); w.Put((byte)Reason); w.Put(Day); }
+        public void Read(NetReader r) { SnapId = r.GetInt(); TotalBytes = r.GetInt(); ChunkCount = r.GetInt(); Reason = (SnapshotReason)r.GetByte(); Day = r.GetInt(); }
+    }
+
+    public sealed class SnapshotChunkMsg : IMessage
+    {
+        public MsgType Type => MsgType.SnapshotChunk;
+        public int SnapId;
+        public int Index;
+        public byte[] Data;
+        public int Offset;
+        public int Count;
+
+        public void Write(NetWriter w) { w.Put(SnapId); w.Put(Index); w.PutBytes(Data, Offset, Count); }
+        public void Read(NetReader r) { SnapId = r.GetInt(); Index = r.GetInt(); Data = r.GetBytes(); Offset = 0; Count = Data.Length; }
+    }
+
+    public sealed class WorldReadyMsg : IMessage
+    {
+        public MsgType Type => MsgType.WorldReady;
+        public int SnapId;
+        public void Write(NetWriter w) => w.Put(SnapId);
+        public void Read(NetReader r) => SnapId = r.GetInt();
+    }
+
+    // ───────────── 店铺状态 ─────────────
+
+    public sealed class StoreStateMsg : IMessage
+    {
+        public MsgType Type => MsgType.StoreState;
+        public byte Phase;          // PlayerStore.StoreState
+        public int Day;
+        public int Cash;
+        public int FoodStamps;
+        public int VisitsLeft;
+        public bool Outside;        // 主机在外面
+        public string LocationId = "";
+
+        public void Write(NetWriter w) { w.Put(Phase); w.Put(Day); w.Put(Cash); w.Put(FoodStamps); w.Put(VisitsLeft); w.Put(Outside); w.Put(LocationId); }
+        public void Read(NetReader r) { Phase = r.GetByte(); Day = r.GetInt(); Cash = r.GetInt(); FoodStamps = r.GetInt(); VisitsLeft = r.GetInt(); Outside = r.GetBool(); LocationId = r.GetString(); }
+    }
+
+    /// <summary>格子引用：固定的格子用 Kind 区分；容器物品里的格子用 Kind = Container + 容器物品的 uniqueId。</summary>
+    public struct InvRef : IEquatable<InvRef>
+    {
+        public byte Kind;
+        public int Owner;
+
+        public const byte Container = 100;
+
+        public InvRef(byte kind, int owner = 0) { Kind = kind; Owner = owner; }
+        public void Write(NetWriter w) { w.Put(Kind); w.Put(Owner); }
+        public static InvRef Read(NetReader r) => new InvRef(r.GetByte(), r.GetInt());
+        public bool IsValid => Kind != 0;
+        public bool Equals(InvRef o) => Kind == o.Kind && Owner == o.Owner;
+        public override bool Equals(object obj) => obj is InvRef o && Equals(o);
+        public override int GetHashCode() => (Kind * 397) ^ Owner;
+        public override string ToString() => Kind == Container ? $"container:{Owner}" : $"inv:{Kind}";
+    }
+
+    public struct ItemSlot
+    {
+        public int UniqueId;
+        public short X, Y;
+        public byte Orientation;
+        public bool Flipped;
+        public int Count;
+        public uint StateHash;
+        public string Identifier;
+
+        public void Write(NetWriter w)
+        {
+            w.Put(UniqueId); w.Put((ushort)X); w.Put((ushort)Y); w.Put(Orientation); w.Put(Flipped); w.Put(Count); w.Put(StateHash); w.Put(Identifier ?? "");
+        }
+
+        public static ItemSlot Read(NetReader r) => new ItemSlot
+        {
+            UniqueId = r.GetInt(), X = (short)r.GetUShort(), Y = (short)r.GetUShort(), Orientation = r.GetByte(),
+            Flipped = r.GetBool(), Count = r.GetInt(), StateHash = r.GetUInt(), Identifier = r.GetString(),
+        };
+    }
+
+    public sealed class InvStateMsg : IMessage
+    {
+        public MsgType Type => MsgType.InvState;
+        public InvRef Inv;
+        public List<ItemSlot> Items = new List<ItemSlot>();
+
+        public void Write(NetWriter w)
+        {
+            Inv.Write(w);
+            w.Put((ushort)Items.Count);
+            foreach (var s in Items) s.Write(w);
+        }
+
+        public void Read(NetReader r)
+        {
+            Inv = InvRef.Read(r);
+            int n = r.GetUShort();
+            Items = new List<ItemSlot>(n);
+            for (int i = 0; i < n; i++) Items.Add(ItemSlot.Read(r));
+        }
+    }
+
+    /// <summary>一件物品（含它里面装的东西）：游戏的 EncodeItem JSON + 它的 ItemFeature 列表（ES3 序列化）。</summary>
+    public sealed class ItemDataMsg : IMessage
+    {
+        public MsgType Type => MsgType.ItemData;
+        public int UniqueId;
+        public string Json = "";
+        public byte[] Features = new byte[0];
+
+        public void Write(NetWriter w) { w.Put(UniqueId); w.PutBytes(System.Text.Encoding.UTF8.GetBytes(Json ?? ""), 0, System.Text.Encoding.UTF8.GetByteCount(Json ?? "")); w.PutBytes(Features, 0, Features.Length); }
+        public void Read(NetReader r) { UniqueId = r.GetInt(); Json = System.Text.Encoding.UTF8.GetString(r.GetBytes()); Features = r.GetBytes(); }
+    }
+
+    public sealed class ItemRequestMsg : IMessage
+    {
+        public MsgType Type => MsgType.ItemRequest;
+        public List<int> Ids = new List<int>();
+
+        public void Write(NetWriter w) { w.Put((ushort)Ids.Count); foreach (int id in Ids) w.Put(id); }
+        public void Read(NetReader r) { int n = r.GetUShort(); Ids = new List<int>(n); for (int i = 0; i < n; i++) Ids.Add(r.GetInt()); }
+    }
+
+    // ───────────── 操作请求和事件 ─────────────
+
+    /// <summary>客机 → 主机的操作请求。参数含义见每个枚举值的注释。</summary>
+    public enum RequestKind : byte
+    {
+        MoveItem = 1,        // A=物品 id, B=目标格子 Kind, C=目标格子 Owner, D=打包的 x/y/朝向/翻转, E=数量
+        StackItem = 2,       // A=物品 id, B=目标物品 id, E=数量
+        GrabItem = 3,        // A=物品 id（开始拖动，申请锁定）
+        ReleaseItem = 4,     // A=物品 id（放下或取消，释放锁定）
+        Shutter = 10,        // 点卷帘门（开店直接执行；关店发起投票）
+        Bell = 11,           // 按铃叫下一位 / 赶走顾客
+        Report = 12,         // 按举报按钮
+        DialogueAdvance = 20,// 推进对话（Space 或点气泡）
+        DialogueChoice = 21, // A=选项序号
+        ClickCustomer = 22,  // 点顾客（打开交易平板）
+        Negotiation = 30,    // A=NegotiationButton, B=参数（行物品 id 等）
+        Bargain = 31,        // A=BargainType, B=百分比
+        Bedroll = 40,        // 点床铺（打开结算平板）
+        EndOfDayReady = 41,  // A=1 准备 / 0 取消
+        EndOfDayService = 42,// S=服务 id, A=1 勾选 / 0 取消
+        StoreDoor = 43,      // 点店门（发起出门投票）
+        Backpack = 44,       // A=背包物品 id（谁先选算谁的）
+        Travel = 45,         // S=地点 id（发起目的地投票）
+        ReturnToStore = 46,  // 发起回店投票
+        CommissaryBuy = 47,  // S=商品 id
+        Scavenge = 48,       // 在垃圾场拾荒
+        Feature = 50,        // A=物品 id, B=FeatureOp, C=特征序号
+    }
+
+    public sealed class RequestMsg : IMessage
+    {
+        public MsgType Type => MsgType.Request;
+        public RequestKind Kind;
+        public int A, B, C, D, E;
+        public string S = "";
+
+        public void Write(NetWriter w) { w.Put((byte)Kind); w.Put(A); w.Put(B); w.Put(C); w.Put(D); w.Put(E); w.Put(S ?? ""); }
+        public void Read(NetReader r) { Kind = (RequestKind)r.GetByte(); A = r.GetInt(); B = r.GetInt(); C = r.GetInt(); D = r.GetInt(); E = r.GetInt(); S = r.GetString(); }
+
+        /// <summary>把格子坐标、朝向、翻转打包进一个 int：x 12 位，y 12 位，朝向 2 位，翻转 1 位。</summary>
+        public static int PackPos(int x, int y, int orientation, bool flipped) =>
+            (x & 0xFFF) | ((y & 0xFFF) << 12) | ((orientation & 3) << 24) | (flipped ? 1 << 26 : 0);
+
+        public static void UnpackPos(int packed, out int x, out int y, out int orientation, out bool flipped)
+        {
+            x = packed & 0xFFF; y = (packed >> 12) & 0xFFF; orientation = (packed >> 24) & 3; flipped = ((packed >> 26) & 1) != 0;
+        }
+    }
+
+    /// <summary>要在对方屏幕上提示的事件。</summary>
+    public enum EventKind : byte
+    {
+        Toast = 1,           // S=已经翻译好的文字（由发送方按自己的语言发不合适，所以 S 用文字键，A/B 是参数）
+        ChoiceMade = 2,      // A=玩家编号, S=选项文字
+        NegotiationClick = 3,// A=玩家编号, S=按钮说明
+        NegotiationOwner = 4,// A=归属玩家编号（0=无人）
+        BargainState = 5,    // A=已用过的议价按钮位掩码, B=议价开关
+        RequestRejected = 6, // S=原因文字键
+        ChecksumMismatch = 7,// 客机发现校验值不一致，请主机也导出状态
+    }
+
+    public sealed class EventMsg : IMessage
+    {
+        public MsgType Type => MsgType.Event;
+        public EventKind Kind;
+        public int A, B;
+        public string S = "";
+        public string S2 = "";
+
+        public void Write(NetWriter w) { w.Put((byte)Kind); w.Put(A); w.Put(B); w.Put(S ?? ""); w.Put(S2 ?? ""); }
+        public void Read(NetReader r) { Kind = (EventKind)r.GetByte(); A = r.GetInt(); B = r.GetInt(); S = r.GetString(); S2 = r.GetString(); }
+    }
+
+    /// <summary>手上拿着的物品（0 = 没拿东西）。跟着光标一起每秒发约 20 次。</summary>
+    public sealed class HeldItemMsg : IMessage
+    {
+        public MsgType Type => MsgType.HeldItem;
+        public int UniqueId;
+        public byte Orientation;
+        public bool Flipped;
+        public string Label = "";
+
+        public void Write(NetWriter w) { w.Put(UniqueId); w.Put(Orientation); w.Put(Flipped); w.Put(Label ?? ""); }
+        public void Read(NetReader r) { UniqueId = r.GetInt(); Orientation = r.GetByte(); Flipped = r.GetBool(); Label = r.GetString(); }
+    }
+
+    public sealed class LockResultMsg : IMessage
+    {
+        public MsgType Type => MsgType.LockResult;
+        public int UniqueId;
+        public bool Granted;
+        public int Holder;   // 被谁拿着（玩家编号）
+
+        public void Write(NetWriter w) { w.Put(UniqueId); w.Put(Granted); w.Put(Holder); }
+        public void Read(NetReader r) { UniqueId = r.GetInt(); Granted = r.GetBool(); Holder = r.GetInt(); }
+    }
+
+    // ───────────── 顾客和对话 ─────────────
+
+    /// <summary>当前顾客。客机用这些字段造一个"壳"顾客驱动界面，不执行任何顾客回调。</summary>
+    public sealed class CustomerMsg : IMessage
+    {
+        public MsgType Type => MsgType.Customer;
+        public bool Present;
+        public int Seq;              // 第几位顾客（同一天里递增），用来区分前后两位
+        public string Identifier = "";
+        public string DisplayName = "";
+        public string SpriteName = "";
+        public int Intent;
+        public bool Dismissable;
+        public bool UseBudget;
+        public int Budget;
+        public int BuyMod, SellMod;
+        public bool IsWanted, IsAug, MultiBuyDisabled;
+        public List<string> Tags = new List<string>();
+        public List<string> BuyTags = new List<string>();
+        public List<string> BuyIds = new List<string>();
+        public List<string> BlackTags = new List<string>();
+        public List<string> BlackIds = new List<string>();
+        public int QueueLeft;
+
+        private static void PutList(NetWriter w, List<string> l) { w.Put((ushort)(l?.Count ?? 0)); if (l != null) foreach (var s in l) w.Put(s ?? ""); }
+        private static List<string> GetList(NetReader r) { int n = r.GetUShort(); var l = new List<string>(n); for (int i = 0; i < n; i++) l.Add(r.GetString()); return l; }
+
+        public void Write(NetWriter w)
+        {
+            w.Put(Present); w.Put(Seq); w.Put(Identifier); w.Put(DisplayName); w.Put(SpriteName); w.Put(Intent); w.Put(Dismissable);
+            w.Put(UseBudget); w.Put(Budget); w.Put(BuyMod); w.Put(SellMod); w.Put(IsWanted); w.Put(IsAug); w.Put(MultiBuyDisabled);
+            PutList(w, Tags); PutList(w, BuyTags); PutList(w, BuyIds); PutList(w, BlackTags); PutList(w, BlackIds); w.Put(QueueLeft);
+        }
+
+        public void Read(NetReader r)
+        {
+            Present = r.GetBool(); Seq = r.GetInt(); Identifier = r.GetString(); DisplayName = r.GetString(); SpriteName = r.GetString(); Intent = r.GetInt(); Dismissable = r.GetBool();
+            UseBudget = r.GetBool(); Budget = r.GetInt(); BuyMod = r.GetInt(); SellMod = r.GetInt(); IsWanted = r.GetBool(); IsAug = r.GetBool(); MultiBuyDisabled = r.GetBool();
+            Tags = GetList(r); BuyTags = GetList(r); BuyIds = GetList(r); BlackTags = GetList(r); BlackIds = GetList(r); QueueLeft = r.GetInt();
+        }
+    }
+
+    public sealed class DialogueLineMsg : IMessage
+    {
+        public MsgType Type => MsgType.DialogueLine;
+        public int LineId;
+        public string Title = "";
+        public string Text = "";
+        public List<string> Choices = new List<string>();
+        public List<bool> ChoiceEnabled = new List<bool>();
+
+        public void Write(NetWriter w)
+        {
+            w.Put(LineId); w.Put(Title); w.Put(Text);
+            w.Put((ushort)Choices.Count);
+            for (int i = 0; i < Choices.Count; i++) { w.Put(Choices[i] ?? ""); w.Put(i < ChoiceEnabled.Count && ChoiceEnabled[i]); }
+        }
+
+        public void Read(NetReader r)
+        {
+            LineId = r.GetInt(); Title = r.GetString(); Text = r.GetString();
+            int n = r.GetUShort();
+            Choices = new List<string>(n); ChoiceEnabled = new List<bool>(n);
+            for (int i = 0; i < n; i++) { Choices.Add(r.GetString()); ChoiceEnabled.Add(r.GetBool()); }
+        }
+    }
+
+    public enum DialogueOp : byte { FinishTyping = 1, ShowChoices = 2, End = 3, HideChoices = 4 }
+
+    public sealed class DialogueControlMsg : IMessage
+    {
+        public MsgType Type => MsgType.DialogueControl;
+        public DialogueOp Op;
+        public int LineId;
+        public void Write(NetWriter w) { w.Put((byte)Op); w.Put(LineId); }
+        public void Read(NetReader r) { Op = (DialogueOp)r.GetByte(); LineId = r.GetInt(); }
+    }
+
+    // ───────────── 投票和一天的流程 ─────────────
+
+    public enum VoteKind : byte { CloseShop = 1, GoOutside = 2, Travel = 3, ReturnToStore = 4 }
+
+    public sealed class VoteMsg : IMessage
+    {
+        public MsgType Type => MsgType.Vote;
+        public int VoteId;
+        public VoteKind Kind;
+        public int Proposer;     // 玩家编号
+        public string Arg = "";  // 地点 id 等
+        public string Label = "";// 地点名等（显示用）
+
+        public void Write(NetWriter w) { w.Put(VoteId); w.Put((byte)Kind); w.Put(Proposer); w.Put(Arg); w.Put(Label); }
+        public void Read(NetReader r) { VoteId = r.GetInt(); Kind = (VoteKind)r.GetByte(); Proposer = r.GetInt(); Arg = r.GetString(); Label = r.GetString(); }
+    }
+
+    public sealed class VoteAnswerMsg : IMessage
+    {
+        public MsgType Type => MsgType.VoteAnswer;
+        public int VoteId;
+        public bool Accept;
+        public void Write(NetWriter w) { w.Put(VoteId); w.Put(Accept); }
+        public void Read(NetReader r) { VoteId = r.GetInt(); Accept = r.GetBool(); }
+    }
+
+    public sealed class VoteResultMsg : IMessage
+    {
+        public MsgType Type => MsgType.VoteResult;
+        public int VoteId;
+        public VoteKind Kind;
+        public bool Accepted;
+        public void Write(NetWriter w) { w.Put(VoteId); w.Put((byte)Kind); w.Put(Accepted); }
+        public void Read(NetReader r) { VoteId = r.GetInt(); Kind = (VoteKind)r.GetByte(); Accepted = r.GetBool(); }
+    }
+
+    public enum DayFlowOp : byte
+    {
+        EndOfDayOpen = 1, EndOfDayClose = 2, ReadyState = 3, NightStarted = 4,
+        BackpackChoose = 10, BackpackChosen = 11, MapOpen = 12, MapClose = 13, Traveled = 14, Returned = 15,
+    }
+
+    public sealed class DayFlowMsg : IMessage
+    {
+        public MsgType Type => MsgType.DayFlow;
+        public DayFlowOp Op;
+        public bool ReadyP1, ReadyP2;
+        public int A;
+        public string S = "";
+        public List<string> Options = new List<string>();     // 背包/地点 id
+        public List<string> OptionLabels = new List<string>();// 显示名
+
+        public void Write(NetWriter w)
+        {
+            w.Put((byte)Op); w.Put(ReadyP1); w.Put(ReadyP2); w.Put(A); w.Put(S ?? "");
+            w.Put((ushort)Options.Count);
+            for (int i = 0; i < Options.Count; i++) { w.Put(Options[i] ?? ""); w.Put(i < OptionLabels.Count ? OptionLabels[i] ?? "" : ""); }
+        }
+
+        public void Read(NetReader r)
+        {
+            Op = (DayFlowOp)r.GetByte(); ReadyP1 = r.GetBool(); ReadyP2 = r.GetBool(); A = r.GetInt(); S = r.GetString();
+            int n = r.GetUShort();
+            Options = new List<string>(n); OptionLabels = new List<string>(n);
+            for (int i = 0; i < n; i++) { Options.Add(r.GetString()); OptionLabels.Add(r.GetString()); }
+        }
+    }
+
+    // ───────────── 窗口和鉴定 ─────────────
+
+    public sealed class WindowMarkMsg : IMessage
+    {
+        public MsgType Type => MsgType.WindowMark;
+        public int ItemId;      // 0 = 不对应物品的界面（用 Label）
+        public bool Open;
+        public string Label = "";
+        public void Write(NetWriter w) { w.Put(ItemId); w.Put(Open); w.Put(Label ?? ""); }
+        public void Read(NetReader r) { ItemId = r.GetInt(); Open = r.GetBool(); Label = r.GetString(); }
+    }
+
+    public sealed class AppraisedMsg : IMessage
+    {
+        public MsgType Type => MsgType.Appraised;
+        public int ItemId;
+        public int Player;
+        public void Write(NetWriter w) { w.Put(ItemId); w.Put(Player); }
+        public void Read(NetReader r) { ItemId = r.GetInt(); Player = r.GetInt(); }
+    }
+
+    // ───────────── 调试和断线 ─────────────
+
+    public sealed class ChecksumMsg : IMessage
+    {
+        public MsgType Type => MsgType.Checksum;
+        public int Seq;
+        public uint Money, Phase, Items, Customer;
+        public void Write(NetWriter w) { w.Put(Seq); w.Put(Money); w.Put(Phase); w.Put(Items); w.Put(Customer); }
+        public void Read(NetReader r) { Seq = r.GetInt(); Money = r.GetUInt(); Phase = r.GetUInt(); Items = r.GetUInt(); Customer = r.GetUInt(); }
+    }
+
+    public sealed class HostWaitMsg : IMessage
+    {
+        public MsgType Type => MsgType.HostWait;
+        public bool Waiting;
+        public void Write(NetWriter w) => w.Put(Waiting);
+        public void Read(NetReader r) => Waiting = r.GetBool();
     }
 }

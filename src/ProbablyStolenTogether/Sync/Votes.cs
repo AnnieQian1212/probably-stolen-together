@@ -1,0 +1,169 @@
+using System;
+using ProbablyStolenTogether.Net;
+using UnityEngine;
+
+namespace ProbablyStolenTogether.Sync
+{
+    /// <summary>
+    /// 两人投票（关店、出门、去哪、回店）：一方发起，另一方弹窗"同意 / 拒绝"，双方都同意才由主机执行。
+    /// 同一时间只有一个投票；60 秒没回复算拒绝。投票状态只在主机上保存。
+    /// </summary>
+    internal static class Votes
+    {
+        private const float TimeoutSeconds = 60f;
+        private const string WindowId = "probably_stolen_together:vote";
+
+        private sealed class Active
+        {
+            public int Id;
+            public VoteKind Kind;
+            public int Proposer;
+            public string Arg;
+            public string Label;
+            public Action OnAccepted;
+            public float StartedAt;
+        }
+
+        private static Active _hostVote;      // 主机：正在进行的投票
+        private static int _nextId = 1;
+        private static int _shownVoteId;      // 本机弹窗正在显示的投票
+        private static CustomUIWindow _window;
+
+        public static bool HostHasVote => _hostVote != null;
+
+        public static void Init()
+        {
+            CoopSession.On(MsgType.Vote, m => ShowDialog((VoteMsg)m));
+            CoopSession.On(MsgType.VoteAnswer, m => { var a = (VoteAnswerMsg)m; if (CoopSession.IsHost) Resolve(a.VoteId, a.Accept); });
+            CoopSession.On(MsgType.VoteResult, m => OnResult((VoteResultMsg)m));
+            CoopSession.RemoteLeft += _ => { _hostVote = null; CloseDialog(); };
+        }
+
+        public static void Update()
+        {
+            if (_hostVote != null && Time.unscaledTime - _hostVote.StartedAt > TimeoutSeconds)
+            {
+                CoopLog.Info($"投票 {_hostVote.Kind} 超时，算拒绝");
+                Resolve(_hostVote.Id, false);
+            }
+            if (_window != null && !_window.IsAlive) _window = null;
+        }
+
+        /// <summary>主机：发起一个投票。proposer = 发起的玩家编号。被接受时在主机上执行 onAccepted。</summary>
+        public static bool HostPropose(VoteKind kind, int proposer, string arg, string label, Action onAccepted)
+        {
+            if (!CoopSession.IsHost) return false;
+            if (!CoopSession.IsConnected)
+            {
+                // 单人（对方掉线后继续玩）：直接执行
+                onAccepted?.Invoke();
+                return true;
+            }
+            if (_hostVote != null)
+            {
+                if (proposer == CoopWorld.LocalPlayer) UI.Overlay.Toast(L.T("toast_vote_busy"), 2.5f);
+                else CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_vote_busy");
+                return false;
+            }
+            _hostVote = new Active { Id = _nextId++, Kind = kind, Proposer = proposer, Arg = arg ?? "", Label = label ?? "", OnAccepted = onAccepted, StartedAt = Time.unscaledTime };
+            var msg = new VoteMsg { VoteId = _hostVote.Id, Kind = kind, Proposer = proposer, Arg = _hostVote.Arg, Label = _hostVote.Label };
+            CoopLog.Info($"发起投票 #{msg.VoteId} {kind}（P{proposer}）{label}");
+            if (proposer == 1)
+            {
+                CoopSession.Send(msg, Delivery.Reliable);
+                UI.Overlay.Toast(L.T("toast_vote_waiting", CoopSession.Remote?.Name ?? "P2"), 3f);
+            }
+            else
+            {
+                ShowDialog(msg);
+            }
+            return true;
+        }
+
+        private static void Resolve(int voteId, bool accepted)
+        {
+            var v = _hostVote;
+            if (v == null || v.Id != voteId) return;
+            _hostVote = null;
+            CloseDialog();
+            CoopLog.Info($"投票 #{v.Id} {v.Kind} {(accepted ? "通过" : "被拒绝")}");
+            if (CoopSession.IsConnected)
+                CoopSession.Send(new VoteResultMsg { VoteId = v.Id, Kind = v.Kind, Accepted = accepted }, Delivery.Reliable);
+            if (!accepted)
+            {
+                if (v.Proposer == 1) UI.Overlay.Toast(L.T("toast_vote_rejected", CoopSession.Remote?.Name ?? "P2"), 3f);
+                return;
+            }
+            try
+            {
+                using (CoopWorld.AsActor(v.Proposer))
+                using (CoopWorld.Apply())
+                    v.OnAccepted?.Invoke();
+            }
+            catch (Exception e) { CoopLog.Error($"执行投票结果 {v.Kind} 出错: {e}"); }
+        }
+
+        private static void OnResult(VoteResultMsg m)
+        {
+            if (_shownVoteId == m.VoteId) CloseDialog();
+            if (!m.Accepted) UI.Overlay.Toast(L.T("toast_vote_rejected", CoopSession.Remote?.Name ?? "P1"), 3f);
+        }
+
+        // ───────────── 弹窗 ─────────────
+
+        private static void ShowDialog(VoteMsg m)
+        {
+            var ui = CustomUIManager.Instance;
+            string who = m.Proposer == CoopWorld.LocalPlayer ? CoopSession.LocalName : (CoopSession.Remote?.Name ?? $"P{m.Proposer}");
+            string text = Describe(m.Kind, $"P{m.Proposer} {who}", m.Label);
+            if (ui == null)
+            {
+                // 没有窗口系统（不应该发生）：直接同意，免得卡住
+                CoopLog.Warn("没有 CustomUIManager，投票自动同意");
+                Answer(m.VoteId, true);
+                return;
+            }
+            _shownVoteId = m.VoteId;
+            bool inStore = StoreUIManager.Instance != null;
+            var b = ui.CreateWindow(WindowId, L.T("vote_title"), inStore ? "meta" : "menu", ui.optionUIPrefab).SetCloseOnEscape(false);
+            b.AddHeader(text);
+            b.AddSpace(10f);
+            b.BeginRow(12f, TextAnchor.MiddleCenter);
+            b.AddFlexibleSpace();
+            int id = m.VoteId;
+            b.AddButton(L.T("btn_agree"), () => Answer(id, true));
+            b.Last.SetFixedWidth(220f);
+            b.AddButton(L.T("btn_refuse"), () => Answer(id, false));
+            b.Last.SetFixedWidth(220f);
+            b.AddFlexibleSpace();
+            b.End();
+            _window = b.Show();
+        }
+
+        private static void Answer(int voteId, bool accept)
+        {
+            CloseDialog();
+            if (CoopSession.IsHost) Resolve(voteId, accept);
+            else CoopSession.Send(new VoteAnswerMsg { VoteId = voteId, Accept = accept }, Delivery.Reliable);
+        }
+
+        private static void CloseDialog()
+        {
+            _shownVoteId = 0;
+            if (_window != null && _window.IsAlive) _window.Close();
+            _window = null;
+        }
+
+        private static string Describe(VoteKind kind, string who, string label)
+        {
+            switch (kind)
+            {
+                case VoteKind.CloseShop: return L.T("vote_close_shop", who);
+                case VoteKind.GoOutside: return L.T("vote_go_outside", who);
+                case VoteKind.Travel: return L.T("vote_travel", who, label);
+                case VoteKind.ReturnToStore: return L.T("vote_return", who);
+                default: return kind.ToString();
+            }
+        }
+    }
+}

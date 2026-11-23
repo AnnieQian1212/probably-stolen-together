@@ -57,6 +57,12 @@ namespace ProbablyStolenTogether
             _lastScene = scene.name;
             CoopLog.Info($"场景已加载: {scene.name} ({scene.buildIndex})");
             MainMenuButton.OnSceneLoaded(scene.name);
+            // 客机从主机的世界回到主菜单：把假存档槽号清掉，免得"继续游戏"去读一个不存在的存档
+            if (scene.name == "EmporiumMenu" && NewGameData.Instance != null && NewGameData.Instance.saveSlot == CoopWorld.ClientSlotSentinel)
+            {
+                NewGameData.Instance.saveSlot = -1;
+                NewGameData.Instance.saveFile = null;
+            }
             if (!_startupLogged && scene.name == "EmporiumMenu")
             {
                 _startupLogged = true;
@@ -86,6 +92,12 @@ namespace ProbablyStolenTogether
                     Overlay.Toast(L.T("toast_already_in_session"));
                     return;
                 }
+                if (SceneManager.GetActiveScene().name != "EmporiumMenu")
+                {
+                    // 加入后会载入主机的店，正在玩的单人进度没存就会丢，所以只在主菜单加入
+                    Overlay.Toast(L.T("toast_join_from_menu"), 4f);
+                    return;
+                }
                 CoopSession.JoinSteam(lobby);
                 CoopPanel.Open();
             });
@@ -105,8 +117,14 @@ namespace ProbablyStolenTogether
             HookSteam();
             RunTimers();
             CoopSession.Update();
+            Snapshot.Update();
             Presence.Update();
             CursorSync.Update();
+            ItemSync.Update();
+            StoreFlow.Update();
+            Votes.Update();
+            DisconnectFlow.Update();
+            Checksums.Update();
             MainMenuButton.Update();
             CoopPanel.Update();
             Overlay.Update();

@@ -71,7 +71,7 @@ namespace ProbablyStolenTogether.UI
             bool connected = CoopSession.IsConnected;
             bool same = connected && Presence.SameScreenAsRemote();
             UpdateCursor(connected && same);
-            UpdateCorner(connected && !same);
+            UpdateCorner(connected, same);
         }
 
         public static void Destroy()
@@ -98,6 +98,8 @@ namespace ProbablyStolenTogether.UI
                         me,
                         $"<color=#{Hex(r.Color)}>P{r.PlayerNumber} {Escape(r.Name)}</color>",
                         CoopSession.PingMs);
+                    int owner = Sync.StoreFlow.NegotiationOwner;
+                    if (owner != 0) text += " · " + L.T("hud_nego_owner", $"P{owner}");
                     break;
                 default: text = L.T("hud_other", CoopSession.StatusDetail); break;
             }
@@ -122,18 +124,30 @@ namespace ProbablyStolenTogether.UI
             _cursorName.Bg.color = WithAlpha(PlateBg, PlateBg.a * alpha);
             _cursorName.Border.effectColor = WithAlpha(remote.Color, alpha);
             string label = $"P{remote.PlayerNumber} {remote.Name}";
+            if (Sync.ItemSync.RemoteHeldId != 0) label += " · " + L.T("hud_holding", Sync.ItemSync.RemoteHeldLabel);
             if (_cursorName.Text.text != label) _cursorName.Text.text = label;
             _cursorName.Text.color = WithAlpha(remote.Color, alpha);
         }
 
-        private static void UpdateCorner(bool visible)
+        private static void UpdateCorner(bool connected, bool sameScreen)
         {
+            string text = null;
+            var remote = CoopSession.Remote;
+            if (connected && remote != null)
+            {
+                string who = $"<color=#{Hex(remote.Color)}>P{remote.PlayerNumber} {Escape(remote.Name)}</color>";
+                if (!sameScreen)
+                    text = L.T("corner_partner_in", who, Presence.DescribeRemote());
+                else
+                {
+                    // 同一画面：对方打开着的窗口（储物箱、电话、鉴定……）在角落提示
+                    string open = string.Join(L.T("list_separator"), Sync.WindowSync.RemoteOpenLabels());
+                    if (!string.IsNullOrEmpty(open)) text = L.T("corner_partner_viewing", who, Escape(open));
+                }
+            }
+            bool visible = text != null;
             _corner.Rect.gameObject.SetActive(visible);
             if (!visible) return;
-            var remote = CoopSession.Remote;
-            string text = L.T("corner_partner_in",
-                $"<color=#{Hex(remote.Color)}>P{remote.PlayerNumber} {Escape(remote.Name)}</color>",
-                Presence.DescribeRemote());
             if (_corner.Text.text != text) _corner.Text.text = text;
             _corner.Border.effectColor = remote.Color;
         }

@@ -225,6 +225,7 @@ namespace ProbablyStolenTogether.Net
                 return;
             }
             CoopLog.Info($"结束联机会话（{reason}）");
+            Sync.CoopWorld.ResetSessionFlags();
             var t = Transport;
             Transport = null;
             Role = Role.None;
