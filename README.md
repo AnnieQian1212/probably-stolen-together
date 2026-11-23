@@ -14,7 +14,8 @@
 
 1. 安装 .NET SDK（8 或更新）。
 2. 复制 `Directory.Build.props.user.example` 为 `Directory.Build.props.user`，填写游戏目录 `GameDir`；如果要同时部署到第二台电脑，再填 `SecondGameDir`。
-3. 运行 `dotnet build`。编译后会自动把 mod 部署到游戏的 `Mods\ProbablyStolenTogether\`（`manifest.xml` + `ProbablyStolenTogether.dll`）。
+3. 运行 `dotnet build`（开发版，带测试功能）。编译后会自动把 mod 部署到游戏的 `Mods\ProbablyStolenTogether\`（`manifest.xml` + `ProbablyStolenTogether.dll`）。
+   正式版（发布用，不含测试功能）：`dotnet build src/ProbablyStolenTogether -c Release -p:CoopDeploy=false`，加 `-p:CoopDeploy=false` 是为了不覆盖游戏目录里的开发版。
 4. 第一次需要在游戏的"模组"菜单里启用本 mod 并重启游戏。
 5. 网络冒烟测试（不需要游戏）：`dotnet run --project tests/NetSmokeTest`。
 
@@ -22,6 +23,6 @@
 
 - 主菜单"联机"按钮：创建房间、IP 加入
 - F7：打开联机面板（查看状态、本机 IP、断开）
-- F8：导出当前状态到 `LocalLow\Questing Goose Studio\Probably Stolen\ModData\probably_stolen_together\dumps\`
+- F8（仅开发版）：导出当前状态到 `LocalLow\Questing Goose Studio\Probably Stolen\ModData\probably_stolen_together\dumps\`
 - 日志：同一目录下的 `Player.log`，搜索 `[Coop]`
 - 按键和端口可以在"模组"菜单里本 mod 的设置中改

@@ -16,6 +16,14 @@
     <CoopModFolderName>ProbablyStolenTogether</CoopModFolderName>
   </PropertyGroup>
 
+  <!--
+    开发版（Debug）定义 COOP_DEV：带测试功能（F8 手动导出状态 + 画面提示）。
+    正式版（Release，发布到创意工坊用）不定义，测试功能整段不编译进去。
+  -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);COOP_DEV</DefineConstants>
+  </PropertyGroup>
+
   <!-- 游戏程序集：引用本机游戏目录，不复制、不提交。Harmony 用游戏自带的 0Harmony（官方 mod 不能自己打包 Harmony） -->
   <ItemGroup>
     <Reference Include="$(GameManagedDir)\Assembly-CSharp.dll" Private="false" />
@@ -50,7 +58,8 @@
     编译后自动部署到 Mods\ProbablyStolenTogether\（manifest.xml + dll + pdb）；填了 SecondGameDir 的话也复制一份过去。
     同时清理早期 MelonLoader 版本留下的 Mods\ProbablyStolenTogether.dll/.pdb 和 UserLibs\LiteNetLib.dll。
   -->
-  <Target Name="CoopDeploy" AfterTargets="Build" Condition="'$(GameDir)' != ''">
+  <!-- 加 -p:CoopDeploy=false 可以只编译不部署（例如打正式版发布包时） -->
+  <Target Name="CoopDeploy" AfterTargets="Build" Condition="'$(GameDir)' != '' and '$(CoopDeploy)' != 'false'">
     <ItemGroup>
       <CoopModFiles Include="$(TargetPath)" />
       <CoopModFiles Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />

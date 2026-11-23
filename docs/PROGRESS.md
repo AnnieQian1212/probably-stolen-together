@@ -50,6 +50,7 @@
 
 - 向游戏开发者（Questing Goose Studio）申请验证：创意工坊上声明了 `network` 的 mod，未经开发者验证玩家无法启用（`ModTrustList.VerifiedOnlyCapabilities`）。从代码看验证是按版本（文件哈希）进行的，每次更新可能都要重新验证。申请渠道代码里看不出来，需要你去问开发者。
 - 上传工具：游戏本身没有上传功能。可用 Valve 官方的 SteamCMD（`workshop_build_item`）上传，或者写一个小工具用 Steamworks 上传。
+- 发布包用正式版编译：`dotnet build src/ProbablyStolenTogether -c Release -p:CoopDeploy=false`，取 `bin/Release/netstandard2.1/` 里的 `ProbablyStolenTogether.dll` 和 `manifest.xml`。正式版不含测试功能（F8 导出和画面提示）。
 - 发布包里不放 pdb。
 
 ## 已知问题和风险

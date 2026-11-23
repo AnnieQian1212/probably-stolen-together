@@ -7,15 +7,19 @@ using UnityEngine;
 namespace ProbablyStolenTogether.Debugging
 {
     /// <summary>
-    /// 按 F8（可改）导出当前联机状态。用游戏给 mod 的数据文件夹：
+    /// 导出当前联机状态到游戏给 mod 的数据文件夹：
     /// LocalLow\Questing Goose Studio\Probably Stolen\ModData\probably_stolen_together\dumps\（不需要 files 能力）。
+    /// - 开发版（COOP_DEV）：按 F8（可改）手动导出，画面上方显示提示。
+    /// - 正式版：没有按键也没有画面提示；只有校验值不一致时（阶段 3 起）自动写文件，供玩家反馈问题用。
     /// 后续阶段会加入更多游戏状态。
     /// </summary>
     internal static class StateDump
     {
         public static void Update()
         {
+#if COOP_DEV
             if (Input.GetKeyDown(Config.DumpKey.Value)) Write("manual");
+#endif
         }
 
         public static void Write(string reason)
@@ -26,13 +30,17 @@ namespace ProbablyStolenTogether.Debugging
                 string file = $"state_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{role}_{reason}.txt";
                 ModHelper.WriteModDataFileText(ModInfo.Id, "dumps/" + file, Build(reason));
                 CoopLog.Info($"状态已导出: {ModHelper.GetModDataFolder(ModInfo.Id)}/dumps/{file}");
+#if COOP_DEV
                 UI.Overlay.Toast(L.T($"联机状态已导出：ModData\\{ModInfo.Id}\\dumps\\{file}",
                                      $"Co-op state saved: ModData\\{ModInfo.Id}\\dumps\\{file}"));
+#endif
             }
             catch (Exception e)
             {
                 CoopLog.Error("导出状态失败: " + e.Message);
+#if COOP_DEV
                 UI.Overlay.Toast(L.T("导出联机状态失败：", "Failed to save co-op state: ") + e.Message);
+#endif
             }
         }
 

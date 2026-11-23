@@ -168,7 +168,8 @@
 
 - 主机和客机每 5 秒各算一次关键状态的校验值：金钱、食品券、天数和阶段、所有物品的位置（uniqueId + 所在库存 + 格子 + 朝向）、当前顾客状态。
 - 校验值不一致时，把两边的完整状态写进文件（`ModData\probably_stolen_together\dumps\`，在存档目录 `LocalLow\Questing Goose Studio\Probably Stolen\` 下）。
-- 按 F8 手动导出当前状态。按键可以在游戏"模组"菜单里本 mod 的设置中改：游戏目录有 `dev.txt` 时，F8 会被游戏的开发者控制台占用。
+- 按 F8 手动导出当前状态，并在画面上方显示提示。**这是测试功能，只在开发版（Debug 编译，定义 `COOP_DEV`）里有**；正式版（Release 编译，发布到创意工坊用）里没有这个按键、设置项和画面提示。按键可以在游戏"模组"菜单里本 mod 的设置中改：游戏目录有 `dev.txt` 时，F8 会被游戏的开发者控制台占用。
+- 校验值不一致时的自动导出在正式版里保留，只写文件，画面上不显示，供玩家反馈问题时附上。
 - 所有日志带 `[Coop]` 前缀，写在游戏自己的 `Player.log`（同一个目录）。
 
 ## 17. 待确认
@@ -226,4 +227,5 @@
 | 33 | 启用官方 mod 时邀请降级（Q1） | 本 mod 就是官方 mod，`ModSteamGuard` 总是开着，降级方案成为唯一方案 | `ModLoader.LoadModDll` 调用 `ModSteamGuard.Install()` |
 | 34 | 日志在 MelonLoader/Latest.log，导出在 UserData，按键在 MelonPreferences | 日志在 `Player.log`，导出在 `ModData\probably_stolen_together\`，设置用游戏的 `ModConfig` | `ModHelper.WriteModDataFileText`、`ModConfig.For` |
 | 35 | （未提）发布 | 补充：创意工坊发布需要游戏开发者验证；新增阶段 9 | `ModTrustList.VerifiedOnlyCapabilities`、`ModLoader.CheckEnableCore` |
+| 37 | 按 F8 手动导出状态 | F8 和它的画面提示只在开发版里有，正式版不编译进去；自动导出在正式版里只写文件不显示（用户 2026-11-22 要求） | `COOP_DEV` 编译符号（Debug 配置定义） |
 | 36 | （未提）存档读取 | 不声明 `files`，所以不能用 `SaveFiles`（整个类标了 `[ModRestricted("files")]`）；读档走 `NewGameData` + `MainMenuUIController.StartNewGameClick`，完整快照（阶段 8）要在内存里序列化 | `SaveFiles` 的 `ModRestricted` 属性 |
