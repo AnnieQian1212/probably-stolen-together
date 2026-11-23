@@ -519,6 +519,16 @@ namespace ProbablyStolenTogether.Sync
                 ItemSlot? oldSlot = null;
                 if (index.TryGetValue(m.UniqueId, out var existing) || Parked.TryGetValue(m.UniqueId, out existing))
                 {
+                    // 只是状态变了（结构没变）：直接改现有的物品，不删了重建（重建一件大约要一百多毫秒，
+                    // 一直在变的物品——比如活的动物——每隔几秒就会重发一批，重建会让客机一卡一卡的）
+                    bool inPlace = false;
+                    try { inPlace = TryUpdateInPlace(m, existing); }
+                    catch (Exception e) { CoopLog.Warn($"原地更新物品 #{m.UniqueId} 出错，改为重建: {e.Message}"); }
+#if COOP_DEV
+                    Debugging.FrameProbe.Add(inPlace ? "apply.inplace" : "apply.inplace-miss", p0); p0 = Debugging.FrameProbe.Now();
+                    if (inPlace) Debugging.FrameProbe.Add("res " + existing.identifier + "(原地)", Debugging.FrameProbe.Now());
+#endif
+                    if (inPlace) return;
                     oldInv = existing.parentInventory;
                     CoopWorld.ReadPos(existing, out int ox, out int oy, out int oo, out bool of);
                     oldSlot = new ItemSlot { UniqueId = m.UniqueId, X = (short)ox, Y = (short)oy, Orientation = (byte)oo, Flipped = of, Count = existing.unitCount };
@@ -570,6 +580,72 @@ namespace ProbablyStolenTogether.Sync
                 var key = new InvRef(InvRef.Container, m.UniqueId);
                 if (PendingInv.TryGetValue(key, out var pending)) ClientApplyInv(pending);
             }
+        }
+
+        /// <summary>
+        /// 收到的物品和本地现有的结构完全一样（同样的物品 id、同样的父子关系）时，把数量、标签、价值、特征直接写到现有物品上，
+        /// 再像游戏改标签时一样调用 ValidateShapeState 刷新。结构不一样返回 false，由调用方删了重建。
+        /// </summary>
+        private static bool TryUpdateInPlace(ItemDataMsg m, GameItem existing)
+        {
+            var nodes = JsonUtility.FromJson<SaveState>(m.Json)?.saveItems;
+            if (nodes == null || nodes.Count == 0 || nodes[0].uniqueId != existing.uniqueId) return false;
+
+            // 本地：这件物品和它里面所有的物品，以及每件的父物品
+            var local = new Dictionary<int, GameItem> { [existing.uniqueId] = existing };
+            var localParent = new Dictionary<int, int>();
+            foreach (var it in GraphUtils.FindAllChildrenType<GameItem>(existing))
+            {
+                if (it == existing) continue;
+                if (local.ContainsKey(it.uniqueId)) return false;
+                local[it.uniqueId] = it;
+                var owner = GraphUtils.FindParentType<GameItem>(it.parentInventory);
+                localParent[it.uniqueId] = owner != null ? owner.uniqueId : 0;
+            }
+            if (local.Count != nodes.Count) return false;
+
+            // 收到的：同样的物品、同样的父子关系
+            var uidByUuid = new Dictionary<long, int>();
+            foreach (var n in nodes) uidByUuid[n.uuid] = n.uniqueId;
+            var remoteParent = new Dictionary<int, int>();
+            foreach (var n in nodes)
+            {
+                if (!local.TryGetValue(n.uniqueId, out var it) || it.identifier != n.identifier) return false;
+                foreach (long c in n.childItems)
+                    if (uidByUuid.TryGetValue(c, out int cuid)) remoteParent[cuid] = n.uniqueId; else return false;
+            }
+            foreach (var kv in localParent)
+                if (!remoteParent.TryGetValue(kv.Key, out int p) || p != kv.Value) return false;
+
+            var before = new Dictionary<int, uint>();
+            foreach (var kv in local) before[kv.Key] = StateHash(kv.Value);
+
+            foreach (var n in nodes)
+            {
+                var it = local[n.uniqueId];
+                it.unitCount = n.unitCount;
+                it.state = n.itemState.Clone();
+                it.unitBaseValue = n.unitBaseValue;
+                it.unitValue = n.unitValue;
+                it.lateUnitValue = n.lateUnitValue;
+                it.backupUnitValue = n.backupUnitValue;
+                if (!string.IsNullOrEmpty(n.spritePath) && (n.spritePath != it.spritePath || n.spriteAtlasPath != it.spriteAtlasPath))
+                    it.SetSprite(n.spriteAtlasPath, n.spritePath);
+            }
+
+            // 特征以主机为准：先清掉，再按 uniqueId 挂回去
+            foreach (var it in local.Values) it.RemoveAllFeature();
+            if (m.Features != null && m.Features.Length > 0)
+                foreach (var f in ES3.Deserialize<List<ItemFeature>>(m.Features))
+                    if (f != null && local.TryGetValue(f.parentItemUniqueId, out var owner)) owner.itemFeatures.Add(f);
+
+            // 只刷新真的变了的物品（里面的先刷，外面的后刷）
+            foreach (var n in Enumerable.Reverse(nodes))
+            {
+                var it = local[n.uniqueId];
+                if (StateHash(it) != before[n.uniqueId]) it.ValidateShapeState();
+            }
+            return true;
         }
 
         /// <summary>和 PlayerStore.DecodeSaveItem 一样的解码和读档修复步骤，再把物品特征挂回去。</summary>
