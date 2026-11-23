@@ -242,6 +242,14 @@
 | 51 | （未提）界面上的说明文字 | 全部删除（用户 2026-11-23 要求）：联机面板各页的介绍和提示句、选背包窗口的"谁先选就用谁的"、被拒绝页面的说明段、客机状态页的说明；状态和出错提示只留结果和原因，去掉"请检查……""先断开……"这类建议 | `UI/CoopPanel.cs`、`UI/ChoiceWindow.cs`、`Localization/*.csv` |
 | 52 | IP 直连 / IP 加入（第 1、2 节） | 从玩家能用的版本里删掉（用户 2026-11-23："现在没有谁用这个功能了，就算在同一个 WIFI 下面也走 steam 房间"）。创建房间改成选完存档直接建 Steam 房间，去掉"选择联机方式"那一页；模组设置里的端口和上次地址、状态页的本机地址一起删。`TcpTransport` 和 `CoopSession.HostIp`/`JoinIp` 只在开发版（`COOP_DEV`）里编译，给同一台电脑上的自动测试用（两个实例同一个 Steam 账号，Steam 房间连不了自己）。Steam 收发包也算 network 权限，所以开发者审核照旧需要 | `UI/CoopPanel.cs`、`Net/CoopSession.cs`、`Net/TcpTransport.cs`、`Config.cs` |
 | 53 | （未提）F7 在游戏里打开联机面板 | 删掉（用户 2026-11-23 要求）。联机面板只能从主菜单"联机"按钮打开；进店后看不到房间码和"复制房间码""打开好友列表"按钮，好友从 Steam 好友列表"加入游戏"进来；要结束联机就回主菜单 | `CoopRunner.cs`、`Config.cs` |
+| 54 | 开店：先到先得 | 开店也要两人都同意（用户 2026-11-23 实测反馈第 8 条），和关店一样发起投票 | `StoreShutterButton.OnClick` |
+| 55 | 睡觉：点床铺直接打开结算平板 | 睡觉也要两人都同意（反馈第 13 条）：店里点床铺、外面点"睡觉"都先投票，通过后才打开结算平板，之后照常两人各自"准备" | `StoreBedroll.OnClick`、`MapUIManager.Sleep` |
+| 56 | 创建房间：联机面板里列出存档 | 直接打开游戏自己的读档界面（反馈第 1 条：格式要和官方一样），点"读取"时先建 Steam 房间再读档；游戏自己的检查（存档丢失、损坏、语言不同）照常 | `LoadGameUI.LoadSlot`、`LoadGameUI.OnWindowClosed` |
+| 57 | 对方光标旁显示名字 | 不显示名字，只显示对方正在干什么："拿着 xxx"或"在看 xxx"，没事做时不显示（反馈第 2 条）；对方按下鼠标时箭头缩小、松开前每次点击放一圈对方颜色的波纹（反馈第 6 条）。光标消息加了"按着"和"点击次数"，协议升到第 5 版 | `Overlay`、`CursorSync`、`CursorMsg` |
+| 58 | 提示里写"P1/P2 名字" | 只写名字，用这个玩家的颜色（反馈第 7 条），投票窗口也一样 | `Overlay.Who` |
+| 59 | 对方打开的窗口（第 50 条：不显示） | 设置里加"两边同步打开窗口"（默认关）。开着：对方打开哪件物品的窗口，这边也打开；关着：不打开，在那件物品右上角画对方颜色的小方块。储物箱、背包、机器、箱子等有窗口的物品，报纸这类"使用"后弹出纸张的物品都算；纸张在同步模式下也只画方块（照着打开要"使用"物品，可能有副作用）（反馈第 3 条） | `ItemMouseDoubleClickHandler.OpenContentAction/OpenExamineAction`、`PixelWindow.Show/Hide`、`GameItem.ActivateSlotItem` |
+| 60 | （未提）磁带机、营养果海报、配给站交易界面 | 都同步（反馈第 4、5、11 条）：磁带机的按钮由主机执行再让客机照着按，音量各自调；海报掀开/放下跟着店铺状态走（后面是暗格）；配给站交易界面一方开关另一方跟着，买完把剩下的代币和库存发给客机 | `MachineCassettePlayer.On*ButtonPressed`、`StorePoster.OnClick`、`CommissaryUIManager.OpenUI/CloseUI`、`CommissaryData.BuyItem` |
+| 61 | 客机掉线：等待窗口带 60 秒倒计时和"不等了"按钮 | 窗口只写"xxx 掉线了"和"等待重连"，没有倒计时和按钮，关掉窗口就继续单人玩（反馈第 15 条） | `DisconnectFlow` |
 | 38 | 关店：任何一方都可以点，先到先得（第 24 条补充） | 两人都同意才关店（用户 2026-11-22 确认） | `StoreShutterButton.EndAndClose` → `PlayerStore.EndDay` |
 | 39 | 出门：选背包和目的地合成一次提议 | 拆成三步：出门投票 → 选背包（先选定的算）→ 目的地投票（用户 2026-11-22 确认） | `StoreDoor.Clicked`、`StoreResponse.ShowAfterhourResponse`、`MapUIManager.Travel` |
 | 37 | 按 F8 手动导出状态 | F8 和它的画面提示只在开发版里有，正式版不编译进去；自动导出在正式版里只写文件不显示（用户 2026-11-22 要求） | `COOP_DEV` 编译符号（Debug 配置定义） |

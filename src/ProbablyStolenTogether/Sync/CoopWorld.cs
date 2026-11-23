@@ -66,6 +66,11 @@ namespace ProbablyStolenTogether.Sync
             return new ApplyScope();
         }
 
+        /// <summary>跨帧的应用作用域（开始和结束不在同一个调用里，例如出发时黑屏中间的那段）。必须和 ExitApply 配对。</summary>
+        internal static void EnterApply() => _applyDepth++;
+
+        internal static void ExitApply() { if (_applyDepth > 0) _applyDepth--; }
+
         // ───────────── 当前操作者 ─────────────
 
         /// <summary>主机执行客机请求期间 = 2，其余时间 = 本机玩家编号。用于"P2 选择了 xxx"这类提示。</summary>

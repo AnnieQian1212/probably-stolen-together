@@ -23,6 +23,11 @@ namespace ProbablyStolenTogether.Sync
             CoopSession.On(MsgType.DialogueLine, m => ClientApplyLine((DialogueLineMsg)m));
             CoopSession.On(MsgType.DialogueControl, m => ClientApplyDialogueControl((DialogueControlMsg)m));
             CoopSession.On(MsgType.DayFlow, m => ClientApplyDayFlow((DayFlowMsg)m));
+            // 游戏给 mod 的事件：出发/回店时黑屏中间"到达/离开"那段的开始和结束
+            ModHook.OnAfterhourArriveEarly += _ => ClientTravelApplyBegin();
+            ModHook.OnAfterhourArriveLate += _ => ClientTravelApplyEnd();
+            ModHook.OnAfterhourLeaveEarly += _ => ClientTravelApplyBegin();
+            ModHook.OnAfterhourLeaveLate += _ => ClientTravelApplyEnd();
             CoopSession.RemoteLeft += _ =>
             {
                 _negotiationOwner = 0;
@@ -35,6 +40,38 @@ namespace ProbablyStolenTogether.Sync
         {
             if (CoopWorld.HostActive) HostBroadcastState();
             if (CoopWorld.ClientActive) { ClientRefreshTablet(); ClientAimUpdate(); }
+            // 兜底：到达/离开那段 10 秒还没结束（不该发生），也要恢复，免得客机之后的拖放都不发给主机
+            if (_travelApplyHeld && Time.unscaledTime - _travelApplyAt > 10f) ClientTravelApplyEnd();
+            if (_mirroringTravel && !_travelApplyHeld && Time.unscaledTime - _mirroringSince > 10f) _mirroringTravel = false;
+        }
+
+        // ───── 客机：照着主机出发、回店 ─────
+        // 出发和回店的"到达/离开"在黑屏的回调里执行，那时已经不在 Apply 作用域里了：
+        // 地点的 Arrive/Leave 会挪物品（例如杰克逊博士那里把后仓的东西摆到柜台），客机会把这些挪动当成自己的拖放发给主机，
+        // 主机那边对不上就刷"移动请求无效"。所以这一段也算"应用主机状态"，客机本地照做，最后以主机发来的物品状态为准。
+        private static bool _mirroringTravel, _travelApplyHeld;
+        private static float _mirroringSince, _travelApplyAt;
+
+        private static void ClientMirrorTravelStarting()
+        {
+            _mirroringTravel = true;
+            _mirroringSince = Time.unscaledTime;
+        }
+
+        private static void ClientTravelApplyBegin()
+        {
+            if (!CoopWorld.ClientActive || !_mirroringTravel || _travelApplyHeld) return;
+            _travelApplyHeld = true;
+            _travelApplyAt = Time.unscaledTime;
+            CoopWorld.EnterApply();
+        }
+
+        private static void ClientTravelApplyEnd()
+        {
+            _mirroringTravel = false;
+            if (!_travelApplyHeld) return;
+            _travelApplyHeld = false;
+            CoopWorld.ExitApply();
         }
 
         /// <summary>客机刚载入快照：把当前的阶段、顾客、对话都发一遍。</summary>
@@ -145,7 +182,7 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.DialogueChoice: using (CoopWorld.Apply()) DialogUIManager.Instance?.SelectChoice(req.A); break;
                         case RequestKind.Negotiation: HostNegotiation(req); break;
                         case RequestKind.Bargain: HostBargain(req); break;
-                        case RequestKind.Bedroll: HostBedroll(); break;
+                        case RequestKind.Bedroll: HostProposeSleep(2); break;
                         case RequestKind.EndOfDayReady: HostReady(2, req.A != 0); break;
                         case RequestKind.EndOfDayService: HostToggleService(req.S, req.A != 0); break;
                         case RequestKind.StoreDoor: HostProposeGoOutside(2); break;
@@ -154,7 +191,7 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.ReturnToStore: if (req.A == 1) HostCloseMap(); else HostProposeReturn(2); break;
                         case RequestKind.CommissaryBuy: HostCommissaryBuy(req.S); break;
                         case RequestKind.Feature: WindowSync.HostFeatureRequest(req); break;
-                        default: CoopLog.Warn("未处理的请求: " + req.Kind); break;
+                        default: if (!HostDispatchExtras(req)) CoopLog.Warn("未处理的请求: " + req.Kind); break;
                     }
                 }
             }
@@ -166,13 +203,13 @@ namespace ProbablyStolenTogether.Sync
 
         private static void OnEvent(EventMsg m)
         {
-            string other = CoopSession.Remote?.Name ?? "P?";
+            string other = UI.Overlay.Partner();
             switch (m.Kind)
             {
                 case EventKind.ChoiceMade:
-                    UI.Overlay.Toast(L.T("toast_choice_made", $"P{m.A} {other}", m.S), 3f); break;
+                    UI.Overlay.Toast(L.T("toast_choice_made", UI.Overlay.Who(m.A), m.S), 3f); break;
                 case EventKind.NegotiationClick:
-                    UI.Overlay.Toast(L.T("toast_nego_click", $"P{m.A} {other}", m.S), 2.5f); break;
+                    UI.Overlay.Toast(L.T("toast_nego_click", UI.Overlay.Who(m.A), m.S), 2.5f); break;
                 case EventKind.NegotiationOwner:
                     _negotiationOwner = m.A; break;
                 case EventKind.BargainState:
@@ -186,6 +223,8 @@ namespace ProbablyStolenTogether.Sync
                     ClientApplyShooting((ShootOp)m.A); break;
                 case EventKind.SecGuard:
                     ClientApplySecGuard(m.A, m.B, m.S); break;
+                default:
+                    ClientEventExtras(m); break;
             }
         }
 
@@ -201,11 +240,30 @@ namespace ProbablyStolenTogether.Sync
                 // 关店：两人都同意才关。现在按了也关不了（比如店里有不能送走的顾客）就不发起投票，和单人时点了没反应一样
                 if (ShutterWouldClose()) HostProposeClose(player);
             }
-            else
+            else if (ShutterWouldOpen())
             {
-                // 开店：先到先得
-                using (CoopWorld.Apply()) btn.OnClick();
+                // 开店：也要两人都同意（用户 2026-11-23）
+                HostProposeOpen(player);
             }
+        }
+
+        /// <summary>和 StoreShutterButton.OnClick 的判断一样：现在点卷帘门会不会开店。</summary>
+        internal static bool ShutterWouldOpen()
+        {
+            var s = PlayerStore.Instance;
+            if (s == null || s.storeState != PlayerStore.StoreState.MORNING) return false;
+            if (s.lockShutterButtonFlag > 0 || s.isClientBeingArrested || s.isHandlingShootout) return false;
+            return s.CanStartDay();
+        }
+
+        /// <summary>主机：发起开店投票，通过后按游戏原来的方式开店。</summary>
+        internal static void HostProposeOpen(int player)
+        {
+            Votes.HostPropose(VoteKind.OpenShop, player, "", "", () =>
+            {
+                var btn = StoreShutterButton.Instance;
+                if (btn != null && ShutterWouldOpen()) btn.OnClick();
+            });
         }
 
         /// <summary>
@@ -395,7 +453,7 @@ namespace ProbablyStolenTogether.Sync
         {
             if (!CoopSession.IsConnected) return;
             if (player == 1) CoopWorld.SendEvent(EventKind.ChoiceMade, a: 1, s: text);
-            else UI.Overlay.Toast(L.T("toast_choice_made", $"P2 {CoopSession.Remote?.Name}", text), 3f);
+            else UI.Overlay.Toast(L.T("toast_choice_made", UI.Overlay.Who(2), text), 3f);
         }
 
         // ═════════════ 6. 议价 ═════════════
@@ -418,7 +476,7 @@ namespace ProbablyStolenTogether.Sync
             if (_negotiationOwner != 0 && _negotiationOwner != player)
             {
                 if (player == CoopWorld.LocalPlayer)
-                    UI.Overlay.Toast(L.T("toast_nego_owned", $"P{_negotiationOwner} {CoopSession.Remote?.Name}"), 2.5f);
+                    UI.Overlay.Toast(L.T("toast_nego_owned", UI.Overlay.Who(_negotiationOwner)), 2.5f);
                 return false;
             }
             if (_negotiationOwner == 0 && CoopSession.IsHost) SetNegotiationOwner(player);
@@ -446,7 +504,7 @@ namespace ProbablyStolenTogether.Sync
         {
             if (!CoopSession.IsConnected) return;
             if (player == 1) CoopWorld.SendEvent(EventKind.NegotiationClick, a: 1, s: label);
-            else UI.Overlay.Toast(L.T("toast_nego_click", $"P2 {CoopSession.Remote?.Name}", label), 2.5f);
+            else UI.Overlay.Toast(L.T("toast_nego_click", UI.Overlay.Who(2), label), 2.5f);
         }
 
         internal static string ButtonLabel(NegotiationButton b, string extra = "")
@@ -598,6 +656,21 @@ namespace ProbablyStolenTogether.Sync
 
         private static StoreBedroll _bedroll;
 
+        /// <summary>现在点床铺（店里，关店后）或在外面点"睡觉"会不会真的去睡。</summary>
+        internal static bool CanSleepNow()
+        {
+            var map = MapUIManager.Instance;
+            if (map != null && map.IsOutside) return true;
+            return PlayerStore.Instance != null && PlayerStore.Instance.storeState == PlayerStore.StoreState.CLOSED;
+        }
+
+        /// <summary>主机：发起睡觉投票（用户 2026-11-23），通过后打开结算平板，之后两人照常各自"准备"。</summary>
+        internal static void HostProposeSleep(int player)
+        {
+            if (!CanSleepNow()) return;
+            Votes.HostPropose(VoteKind.Sleep, player, "", "", HostBedroll);
+        }
+
         private static void HostBedroll()
         {
             using (CoopWorld.Apply())
@@ -681,7 +754,7 @@ namespace ProbablyStolenTogether.Sync
             }
             else if (player == 1 && ready)
             {
-                UI.Overlay.Toast(L.T("toast_waiting_ready", CoopSession.Remote?.Name ?? "P2"), 3f);
+                UI.Overlay.Toast(L.T("toast_waiting_ready", UI.Overlay.Partner()), 3f);
             }
         }
 
@@ -748,7 +821,7 @@ namespace ProbablyStolenTogether.Sync
                             break;
                         case DayFlowOp.MapOpen:
                             UI.ChoiceWindow.Close();
-                            if (!string.IsNullOrEmpty(m.S)) UI.Overlay.Toast(L.T("toast_backpack_chosen", CoopSession.Remote?.Name ?? "P1", m.S), 3f);
+                            if (!string.IsNullOrEmpty(m.S)) UI.Overlay.Toast(L.T("toast_backpack_chosen", UI.Overlay.Partner(), m.S), 3f);
                             MapUIManager.Instance?.OpenUI();
                             break;
                         case DayFlowOp.MapClose:
@@ -757,9 +830,14 @@ namespace ProbablyStolenTogether.Sync
                             break;
                         case DayFlowOp.Traveled:
                             var loc = AfterhourLocation.Get(m.S);
-                            if (loc != null) MapUIManager.Instance?.Travel(loc);
+                            if (loc != null)
+                            {
+                                ClientMirrorTravelStarting();
+                                MapUIManager.Instance?.Travel(loc);
+                            }
                             break;
                         case DayFlowOp.Returned:
+                            ClientMirrorTravelStarting();
                             MapUIManager.Instance?.ReturnNow();
                             break;
                     }
@@ -792,6 +870,12 @@ namespace ProbablyStolenTogether.Sync
         internal static void HostBackpackChoiceShown()
         {
             _choosingBackpack = true;
+            // 联机时出门往往是对方发起的，主机没点店门，游戏的选背包窗口就开在左上角（还被左上角的联机信息挡住标题），很容易看漏。
+            // 联机时把它挪到屏幕中间（用户 2026-11-23 反馈"同意后没选背包"）
+            if (CoopSession.IsConnected)
+            {
+                try { EmporiumEntry.Instance?.responseWindowClosable?.Center(); } catch (Exception e) { CoopLog.Warn("选背包窗口挪到中间失败: " + e.Message); }
+            }
             if (!CoopWorld.HostActive) return;
             var msg = new DayFlowMsg { Op = DayFlowOp.BackpackChoose };
             msg.Options.Add("0");

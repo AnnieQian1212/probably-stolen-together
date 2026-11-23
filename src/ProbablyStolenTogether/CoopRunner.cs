@@ -31,6 +31,14 @@ namespace ProbablyStolenTogether
             Timers.Add(new Timer { At = Time.unscaledTime + seconds, Action = action });
         }
 
+#if COOP_DEV
+        /// <summary>
+        /// 开发版：自动测试要在这里跑的协程（截屏要等到一帧画完）。由本对象自己在 Update 里启动，
+        /// 因为扫描器不允许别的类对这个 MonoBehaviour 调 StartCoroutine。
+        /// </summary>
+        internal static readonly Queue<System.Collections.IEnumerator> DevCoroutines = new Queue<System.Collections.IEnumerator>();
+#endif
+
         private void Awake()
         {
             Overlay.Parent = transform;
@@ -153,9 +161,12 @@ namespace ProbablyStolenTogether
             MainMenuButton.Update();
             CoopPanel.Update();
             Overlay.Update();
+            WindowMarkers.Update();
+            WindowSync.Update();
             StateDump.Update();
 #if COOP_DEV
             AutoTest.Update();
+            while (DevCoroutines.Count > 0) StartCoroutine(DevCoroutines.Dequeue());
 #endif
             if (Input.GetKeyDown(Config.HudKey.Value)) Overlay.ToggleHud();
         }

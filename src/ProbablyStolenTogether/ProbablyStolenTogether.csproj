@@ -42,6 +42,8 @@
     <Reference Include="$(GameManagedDir)\UnityEngine.Physics2DModule.dll" Private="false" />
     <Reference Include="$(GameManagedDir)\UnityEngine.AudioModule.dll" Private="false" />
     <Reference Include="$(GameManagedDir)\UnityEngine.JSONSerializeModule.dll" Private="false" />
+    <!-- 只有开发版的截屏用到（Texture2D.EncodeToPNG） -->
+    <Reference Include="$(GameManagedDir)\UnityEngine.ImageConversionModule.dll" Private="false" />
   </ItemGroup>
 
   <ItemGroup>

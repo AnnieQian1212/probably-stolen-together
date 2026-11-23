@@ -24,6 +24,7 @@ namespace ProbablyStolenTogether.Sync
             if (s.isClientBeingArrested) f |= StoreFlags.Arrested;
             if (s.isHandlingShootout) f |= StoreFlags.Shootout;
             if (s.isShootingUnlocked) f |= StoreFlags.ShotgunUnlocked;
+            if (PosterPulled()) f |= StoreFlags.PosterPulled;
             if (ui != null)
             {
                 if (ui.isShot) f |= StoreFlags.Shot;
@@ -50,6 +51,7 @@ namespace ProbablyStolenTogether.Sync
                 s.isShootingUnlocked = unlocked;
                 try { Shotgun.LoadShotgun(); } catch (Exception e) { CoopLog.Warn("刷新霰弹枪出错: " + e.Message); }
             }
+            ClientApplyPoster((f & StoreFlags.PosterPulled) != 0);
             if (ui != null)
             {
                 ui.isShot = (f & StoreFlags.Shot) != 0;

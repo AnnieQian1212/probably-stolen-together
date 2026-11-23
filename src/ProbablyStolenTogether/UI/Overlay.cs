@@ -27,6 +27,11 @@ namespace ProbablyStolenTogether.UI
         private static RectTransform _canvasRect;
         private static RectTransform _cursor;
         private static Image _cursorArrow;
+        private static RectTransform _cursorArrowRect;
+        private static Image _ripple;
+        private static int _seenClicks = -1;
+        private static float _rippleStart = -10f;
+        private const float RippleSeconds = 0.35f;
         private static Plate _cursorName, _status, _toast;
         private static bool _fontIsChinese;
         private static string _toastText;
@@ -38,6 +43,22 @@ namespace ProbablyStolenTogether.UI
             _toastText = text;
             _toastUntil = Time.unscaledTime + seconds;
         }
+
+        /// <summary>
+        /// 提示里出现的玩家：只写名字，用这个玩家的颜色（P1 橙、P2 蓝），不写 P1/P2（用户 2026-11-23）。
+        /// player = 玩家编号；对方的名字不知道时退回 "P1"/"P2"。
+        /// </summary>
+        public static string Who(int player)
+        {
+            bool local = player == CoopSession.LocalPlayerNumber;
+            string name = local ? CoopSession.LocalName : CoopSession.Remote?.Name;
+            if (string.IsNullOrEmpty(name)) name = "P" + player;
+            Color c = local ? CoopSession.LocalColor : (CoopSession.Remote != null ? CoopSession.Remote.Color : (player == 1 ? CoopSession.HostColor : CoopSession.ClientColor));
+            return $"<color=#{Hex(c)}>{Escape(name)}</color>";
+        }
+
+        /// <summary>对方（另一个玩家）的名字，带颜色。</summary>
+        public static string Partner() => Who(CoopSession.LocalPlayerNumber == 1 ? 2 : 1);
 
         /// <summary>IMGUI 备用按钮的缩放（只给 MainMenuButton 的后备方案用）。</summary>
         public static float UiScale => Mathf.Max(1f, Screen.height / 1080f);
@@ -138,11 +159,45 @@ namespace ProbablyStolenTogether.UI
             // 超过 3 秒没收到更新就变淡，提示对方可能卡住了
             float alpha = CursorSync.SecondsSinceRemoteUpdate > 3f ? 0.45f : 1f;
             _cursorArrow.color = WithAlpha(remote.Color, alpha);
+
+            // 按下：箭头缩小；每次新的点击在箭头尖上放一圈波纹
+            float target = CursorSync.RemotePressed ? 0.8f : 1f;
+            float s = Mathf.MoveTowards(_cursorArrowRect.localScale.x, target, Time.unscaledDeltaTime * 4f);
+            _cursorArrowRect.localScale = new Vector3(s, s, 1f);
+            if (CursorSync.RemoteClicks != _seenClicks)
+            {
+                if (_seenClicks >= 0) _rippleStart = Time.unscaledTime;
+                _seenClicks = CursorSync.RemoteClicks;
+            }
+            float rt = (Time.unscaledTime - _rippleStart) / RippleSeconds;
+            bool rippling = rt >= 0f && rt < 1f;
+            _ripple.gameObject.SetActive(rippling);
+            if (rippling)
+            {
+                float rs = Mathf.Lerp(0.3f, 1.4f, rt);
+                _ripple.rectTransform.localScale = new Vector3(rs, rs, 1f);
+                _ripple.color = WithAlpha(remote.Color, (1f - rt) * 0.9f * alpha);
+            }
+
+            // 名字牌只写对方正在干什么（拿着什么、在看什么），没事做时不显示（用户 2026-11-23）
+            string label = RemoteActivity();
+            bool showLabel = label != null;
+            _cursorName.Rect.gameObject.SetActive(showLabel);
+            if (!showLabel) return;
             _cursorName.Bg.color = WithAlpha(PlateBg, PlateBg.a * alpha);
             _cursorName.Border.effectColor = WithAlpha(remote.Color, alpha);
-            string label = $"P{remote.PlayerNumber} {Escape(remote.Name)}";
             if (_cursorName.Text.text != label) _cursorName.Text.text = label;
             _cursorName.Text.color = WithAlpha(remote.Color, alpha);
+        }
+
+        /// <summary>对方正在干什么，一句话；没什么可说时返回 null。</summary>
+        private static string RemoteActivity()
+        {
+            if (Sync.ItemSync.RemoteHeldId != 0 && !string.IsNullOrEmpty(Sync.ItemSync.RemoteHeldLabel))
+                return L.T("cursor_holding", Escape(Sync.ItemSync.RemoteHeldLabel));
+            string open = Sync.WindowSync.RemoteLatestOpenLabel();
+            if (!string.IsNullOrEmpty(open)) return L.T("cursor_viewing", Escape(open));
+            return null;
         }
 
         // ───────────── 构建 ─────────────
@@ -181,6 +236,21 @@ namespace ProbablyStolenTogether.UI
             arrowRect.pivot = new Vector2(0, 1);
             arrowRect.anchoredPosition = Vector2.zero;
             arrowRect.sizeDelta = new Vector2(24, 36);
+            _cursorArrowRect = arrowRect;
+
+            // 点击波纹：圆环，中心在箭头尖
+            var rippleGo = new GameObject("Ripple", typeof(RectTransform));
+            rippleGo.transform.SetParent(_cursor, false);
+            rippleGo.transform.SetAsFirstSibling();
+            _ripple = rippleGo.AddComponent<Image>();
+            _ripple.sprite = BuildRingSprite();
+            _ripple.raycastTarget = false;
+            var rippleRect = (RectTransform)rippleGo.transform;
+            rippleRect.anchorMin = rippleRect.anchorMax = new Vector2(0, 1);
+            rippleRect.pivot = new Vector2(0.5f, 0.5f);
+            rippleRect.anchoredPosition = Vector2.zero;
+            rippleRect.sizeDelta = new Vector2(40, 40);
+            rippleGo.SetActive(false);
 
             _cursorName = CreatePlate(_cursor, "Name", 20f, new Vector2(0, 1), new Vector2(22, -30));
 
@@ -281,6 +351,23 @@ namespace ProbablyStolenTogether.UI
             }
             tex.Apply();
             return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0, 1), 100f);
+        }
+
+        /// <summary>程序生成的圆环（点击波纹用，显示时按玩家颜色着色）。</summary>
+        private static Sprite BuildRingSprite()
+        {
+            const int size = 32;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+            float c = (size - 1) / 2f, outer = size / 2f - 1f, inner = outer - 3f;
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float d = Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c));
+                float a = Mathf.Clamp01(outer - d + 0.5f) * Mathf.Clamp01(d - inner + 0.5f);
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+            tex.Apply();
+            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
         }
 
         private static Color WithAlpha(Color c, float a) => new Color(c.r, c.g, c.b, a);

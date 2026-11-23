@@ -22,11 +22,6 @@ main_header,双人联机
 main_host,创建房间
 main_join_code,房间码加入
 
-# ── 联机面板：选存档 ──
-slot_header,选择存档
-slot_none,没有找到存档。
-slot_unnamed,存档
-
 # ── 联机面板：房间码加入 ──
 code_header,房间码加入
 label_room_code,房间码
@@ -147,6 +142,7 @@ hud_role_client,客机
 
 # ── 模组设置里的选项名 ──
 cfg_cursor_rate,光标每秒同步次数
+cfg_sync_windows,两边同步打开窗口
 cfg_hud_key,隐藏/显示左上角联机信息
 cfg_show_hud,显示左上角联机信息
 cfg_dump_key,导出联机状态（开发版）
@@ -162,9 +158,11 @@ vote_title,提议
 btn_agree,同意
 btn_refuse,拒绝
 # {0} 发起的人
+vote_open_shop,{0} 想开店
 vote_close_shop,{0} 想关店
 vote_go_outside,{0} 想出门
 vote_return,{0} 想回店里
+vote_sleep,{0} 想睡觉
 # {0} 排队的顾客数
 vote_close_queue,门外还有 {0} 位顾客在排队
 # {0} 发起的人  {1} 地点
@@ -217,6 +215,9 @@ nego_pick_item,选中 {0}
 nego_bargain,议价 {0} {1}%
 
 # ── 物品和窗口 ──
+# 对方光标旁：对方正在干什么。{0} 物品或窗口名字
+cursor_holding,拿着 {0}
+cursor_viewing,在看 {0}
 # {0} 谁
 toast_item_held_by,{0} 正拿着它
 toast_item_held,有人正拿着它
@@ -226,12 +227,9 @@ panel_notebook,笔记本
 panel_inspection,鉴定
 
 # ── 断线 ──
-wait_title,等待重连
-wait_header,P2 掉线了，等待重连
-# {0} 秒数
-wait_countdown,还剩 {0} 秒
-btn_stop_waiting,不等了，继续玩
-toast_continue_solo,继续单人玩
+# {0} 对方名字
+wait_header,{0} 掉线了
+wait_reconnecting,等待重连
 toast_host_left_menu,主机断开了，正在回主菜单…
 toast_join_from_menu,回到主菜单再加入
 toast_host_only,这个操作暂时只有主机能做

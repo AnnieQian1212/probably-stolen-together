@@ -12,6 +12,8 @@ namespace ProbablyStolenTogether
         private const string KeysSection = "keys";
 
         public static ConfigEntry<int> CursorSendRate;
+        /// <summary>对方打开物品窗口时，这边也打开同一个窗口；关着时只在物品上画对方颜色的小标记（用户 2026-11-23）。</summary>
+        public static ConfigEntry<bool> SyncWindows;
         public static ConfigEntry<KeyCode> HudKey;
         /// <summary>左上角显示联机的两个人和延迟（HudKey 切换，记住上次的选择）。</summary>
         public static ConfigEntry<bool> ShowHud;
@@ -24,6 +26,7 @@ namespace ProbablyStolenTogether
         {
             var cfg = ModConfig.For(ModInfo.Id);
             CursorSendRate = cfg.Define("cursor_rate", 20, Section, () => L.T("cfg_cursor_rate"), 5, 60);
+            SyncWindows = cfg.Define("sync_windows", false, Section, () => L.T("cfg_sync_windows"));
             // 游戏自己用了 F2、F9
             HudKey = cfg.DefineEnum("hud_key", KeyCode.F6, KeysSection, () => L.T("cfg_hud_key"));
             ShowHud = cfg.Define("show_hud", true, KeysSection, () => L.T("cfg_show_hud"));

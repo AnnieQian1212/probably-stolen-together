@@ -22,11 +22,6 @@ main_header,Two-player co-op
 main_host,Host a game
 main_join_code,Join with room code
 
-# ── Co-op panel: choose a save ──
-slot_header,Choose a save
-slot_none,No saves found.
-slot_unnamed,Save
-
 # ── Co-op panel: join with room code ──
 code_header,Join with room code
 label_room_code,Room code
@@ -147,6 +142,7 @@ hud_role_client,Client
 
 # ── Mod settings labels ──
 cfg_cursor_rate,Cursor updates per second
+cfg_sync_windows,Open windows on both screens
 cfg_hud_key,Hide/show top-left co-op info
 cfg_show_hud,Show top-left co-op info
 cfg_dump_key,Dump co-op state (dev build)
@@ -162,9 +158,11 @@ vote_title,Proposal
 btn_agree,Agree
 btn_refuse,Refuse
 # {0} who proposed
+vote_open_shop,{0} wants to open the shop
 vote_close_shop,{0} wants to close the shop
 vote_go_outside,{0} wants to go out
 vote_return,{0} wants to go back to the shop
+vote_sleep,{0} wants to sleep
 # {0} number of queued customers
 vote_close_queue,{0} customers are still waiting outside
 # {0} who  {1} place
@@ -217,6 +215,9 @@ nego_pick_item,Picked {0}
 nego_bargain,Bargain {0} {1}%
 
 # ── Items and windows ──
+# next to the partner's cursor: what they are doing. {0} item or window name
+cursor_holding,holding {0}
+cursor_viewing,looking at {0}
 # {0} who
 toast_item_held_by,{0} is holding it
 toast_item_held,Someone is holding it
@@ -226,12 +227,9 @@ panel_notebook,Notebook
 panel_inspection,Inspection
 
 # ── Disconnects ──
-wait_title,Waiting
-wait_header,P2 disconnected. Waiting for them to reconnect.
-# {0} seconds
-wait_countdown,{0} seconds left
-btn_stop_waiting,Stop waiting and keep playing
-toast_continue_solo,Playing solo
+# {0} partner name
+wait_header,{0} disconnected
+wait_reconnecting,Waiting to reconnect
 toast_host_left_menu,The host left. Returning to the main menu…
 toast_join_from_menu,Go back to the main menu to join.
 toast_host_only,Only the host can do this for now.

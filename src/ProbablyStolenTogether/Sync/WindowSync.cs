@@ -3,18 +3,29 @@ using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using ProbablyStolenTogether.Net;
+using UnityEngine;
 
 namespace ProbablyStolenTogether.Sync
 {
     /// <summary>
     /// 窗口和鉴定：
-    /// - 窗口只在点开它的人那边打开（游戏本来就是这样）；对方打开了哪件物品的窗口、或者电话/PC/鉴定这类界面，在角落显示提示。
+    /// - 对方打开了哪件物品的窗口（储物箱、背包、机器、箱子、报纸这类纸张……）都会告诉这边。这边怎么显示看自己的设置
+    ///   （用户 2026-11-23）：打开"两边同步打开窗口"时这边也打开同一个窗口；关着时不打开，只在那件物品右上角画一个对方颜色的小方块。
+    ///   打不开的（例如报纸这类纸张，照着打开要"使用"物品，可能有副作用）在同步模式下也只画小方块。
+    ///   电话、PC、鉴定这类没有对应物品的界面只记下名字，用在对方光标旁的"在看 xxx"。
     /// - 鉴定结果私有：谁鉴定过哪件物品由主机记录并同步；物品 tooltip 里的鉴定信息只对鉴定过的人显示（价格照常，Q2 已确认）。
     /// - 客机揭穿/发现物品特征的操作改成请求，由主机执行（揭穿会影响价格和顾客反应，必须两边一致）。
     /// </summary>
     internal static class WindowSync
     {
         private static readonly Dictionary<int, string> RemoteItemWindows = new Dictionary<int, string>();
+        // 本机打开着、已经告诉对方的物品窗口（物品 id）；窗口 → 物品（检查窗口这类没有 parentItems 的也能对上）
+        private static readonly HashSet<int> LocalOpen = new HashSet<int>();
+        private static readonly Dictionary<PixelWindow, GameItem> WindowItems = new Dictionary<PixelWindow, GameItem>();
+        // 照着对方打开/关上窗口时不要再告诉对方，免得来回弹
+        private static bool _mirroring;
+        // 本机用"使用"打开的纸张（报纸、说明卡……）对应的物品，纸张界面全关了就算关上
+        private static GameItem _paperItem;
         private static readonly HashSet<string> RemotePanels = new HashSet<string>();
         private static readonly Dictionary<int, HashSet<int>> AppraisedBy = new Dictionary<int, HashSet<int>>();
 
@@ -23,20 +34,35 @@ namespace ProbablyStolenTogether.Sync
             CoopSession.On(MsgType.WindowMark, m =>
             {
                 var w = (WindowMarkMsg)m;
-                if (w.ItemId != 0) { if (w.Open) RemoteItemWindows[w.ItemId] = w.Label; else RemoteItemWindows.Remove(w.ItemId); }
+                if (w.ItemId != 0)
+                {
+                    if (w.Open) RemoteItemWindows[w.ItemId] = w.Label; else RemoteItemWindows.Remove(w.ItemId);
+                    MirrorRemoteWindow(w.ItemId, w.Open);
+                }
                 else if (!string.IsNullOrEmpty(w.Label)) { if (w.Open) RemotePanels.Add(w.Label); else RemotePanels.Remove(w.Label); }
+                TrackOrder(w.Label, w.Open);
             });
             CoopSession.On(MsgType.Appraised, m =>
             {
                 var a = (AppraisedMsg)m;
                 MarkAppraised(a.ItemId, a.Player, broadcast: false);
             });
-            CoopSession.RemoteLeft += _ => { RemoteItemWindows.Clear(); RemotePanels.Clear(); };
-            CoopSession.Connected += () => { RemoteItemWindows.Clear(); RemotePanels.Clear(); };
+            CoopSession.RemoteLeft += _ => ClearAll();
+            CoopSession.Connected += ClearAll;
         }
 
-        /// <summary>对方打开着的窗口（用于角落提示）。</summary>
-        public static IEnumerable<string> RemoteOpenLabels() => RemoteItemWindows.Values.Concat(RemotePanels);
+        // 对方最近打开的窗口（物品窗口或电话这类界面），用于光标旁的"在看 xxx"
+        private static readonly List<string> RemoteOpenOrder = new List<string>();
+
+        /// <summary>对方最近打开、还没关的窗口名字；没有时返回 null。</summary>
+        public static string RemoteLatestOpenLabel() => RemoteOpenOrder.Count > 0 ? RemoteOpenOrder[RemoteOpenOrder.Count - 1] : null;
+
+        private static void TrackOrder(string label, bool open)
+        {
+            if (string.IsNullOrEmpty(label)) return;
+            RemoteOpenOrder.Remove(label);
+            if (open) RemoteOpenOrder.Add(label);
+        }
 
         public static void OnRemoteWorldReady()
         {
@@ -46,20 +72,137 @@ namespace ProbablyStolenTogether.Sync
                     CoopSession.Send(new AppraisedMsg { ItemId = kv.Key, Player = p }, Delivery.Reliable);
         }
 
-        // ───────────── 窗口标记 ─────────────
-
-        internal static void LocalItemWindow(PixelWindow window, bool open)
+        private static void ClearAll()
         {
-            if (!CoopSession.IsConnected || window == null) return;
+            RemoteItemWindows.Clear();
+            RemotePanels.Clear();
+            RemoteOpenOrder.Clear();
+            LocalOpen.Clear();
+            WindowItems.Clear();
+            _paperItem = null;
+        }
+
+        // ───────────── 本机打开/关上物品窗口 → 告诉对方 ─────────────
+
+        /// <summary>告诉对方：本机打开/关上了这件物品的窗口（重复的不发）。</summary>
+        private static void SendItemWindow(GameItem item, bool open)
+        {
+            if (item == null || !CoopSession.IsConnected || _mirroring) return;
+            int id = item.uniqueId;
+            if (open ? !LocalOpen.Add(id) : !LocalOpen.Remove(id)) return;
+            string label;
+            try { label = item.GetDisplayName(); } catch { label = item.identifier; }
+            CoopSession.Send(new WindowMarkMsg { ItemId = id, Open = open, Label = label }, Delivery.Reliable);
+        }
+
+        /// <summary>双击物品打开了它的内容窗口或检查窗口（游戏的 OpenContentAction / OpenExamineAction）。</summary>
+        internal static void LocalOpenedByItem(GameItem item, PixelWindow window)
+        {
+            if (item == null || window == null || !window.IsVisible()) return;
+            WindowItems[window] = item;
+            SendItemWindow(item, true);
+        }
+
+        /// <summary>窗口显示出来了（别的代码直接 Show 的，例如机器）：按窗口的 parentItems 找物品。</summary>
+        internal static void LocalWindowShown(PixelWindow window)
+        {
+            if (window == null || !CoopSession.IsConnected) return;
             List<GameItem> items;
             try { items = window.parentItems; } catch { return; }
             if (items == null) return;
-            foreach (var item in items)
+            foreach (var item in items) SendItemWindow(item, true);
+        }
+
+        internal static void LocalWindowHidden(PixelWindow window)
+        {
+            if (window == null) return;
+            if (WindowItems.TryGetValue(window, out var byItem))
             {
-                if (item == null) continue;
-                string label;
-                try { label = item.GetDisplayName(); } catch { label = item.identifier; }
-                CoopSession.Send(new WindowMarkMsg { ItemId = item.uniqueId, Open = open, Label = label }, Delivery.Reliable);
+                WindowItems.Remove(window);
+                SendItemWindow(byItem, false);
+            }
+            List<GameItem> items;
+            try { items = window.parentItems; } catch { return; }
+            if (items == null) return;
+            foreach (var item in items) SendItemWindow(item, false);
+        }
+
+        // 纸张（报纸、说明卡、合同……）：游戏是"使用"物品后打开纸张界面，不是窗口。使用前后数一下打开着的纸张界面，多了就算这件物品打开了
+        internal static int OpenPaperCount()
+        {
+            try
+            {
+                var group = PaperUIManager.Instance?.paperUIGroup;
+                if (group == null) return 0;
+                int n = 0;
+                foreach (Transform t in group.transform) if (t.gameObject.activeSelf) n++;
+                return n;
+            }
+            catch { return 0; }
+        }
+
+        internal static void LocalActivated(GameItem item, int papersBefore)
+        {
+            if (item == null || !CoopSession.IsConnected || _mirroring) return;
+            if (OpenPaperCount() <= papersBefore) return;
+            if (_paperItem != null && _paperItem != item) SendItemWindow(_paperItem, false);
+            _paperItem = item;
+            SendItemWindow(item, true);
+        }
+
+        public static void Update()
+        {
+            // 纸张界面全关了：刚才打开的那件纸张物品也算关上
+            if (_paperItem != null && OpenPaperCount() == 0)
+            {
+                SendItemWindow(_paperItem, false);
+                _paperItem = null;
+            }
+        }
+
+        // ───────────── 对方打开/关上物品窗口 → 本机照做或画标记 ─────────────
+
+        /// <summary>同步模式下，这件物品的窗口本机能不能照着打开（有内容窗口或检查窗口）。</summary>
+        private static bool CanMirror(GameItem item) => item != null && (item.contentWindow != null || item.examineWindow != null);
+
+        private static void MirrorRemoteWindow(int itemId, bool open)
+        {
+            if (!Config.SyncWindows.Value) return;
+            var item = CoopWorld.FindItem(itemId);
+            if (!CanMirror(item)) return;
+            var handler = ItemMouseDoubleClickHandler.current;
+            _mirroring = true;
+            try
+            {
+                if (open)
+                {
+                    if (handler == null) return;
+                    Vector2 at = item is GameItemElement el && el.rectTransform != null ? (Vector2)el.rectTransform.position : (Vector2)Input.mousePosition;
+                    if (item.contentWindow != null) handler.OpenContentAction(item, at);
+                    else handler.OpenExamineAction(item, at);
+                }
+                else
+                {
+                    item.CloseContentWindow();
+                    if (item.examineWindow != null && item.examineWindow.IsVisible()) item.examineWindow.Hide();
+                }
+            }
+            catch (Exception e) { CoopLog.Warn($"照着对方{(open ? "打开" : "关上")}物品 {itemId} 的窗口出错: {e.Message}"); }
+            finally { _mirroring = false; }
+        }
+
+        /// <summary>
+        /// 要在物品上画"对方打开着"小方块的物品：
+        /// 标记模式 = 对方打开着的所有物品；同步模式 = 只有本机照着打不开的（例如纸张）。
+        /// </summary>
+        public static IEnumerable<int> RemoteMarkedItemIds()
+        {
+            if (!CoopSession.IsConnected) yield break;
+            bool sync = Config.SyncWindows.Value;
+            foreach (int id in RemoteItemWindows.Keys)
+            {
+                if (sync && CanMirror(CoopWorld.FindItem(id))) continue;
+                yield return id;
             }
         }
 
@@ -149,13 +292,40 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(PixelWindow), nameof(PixelWindow.Show), new Type[0])]
     internal static class Win_Show
     {
-        private static void Postfix(PixelWindow __instance) => WindowSync.LocalItemWindow(__instance, true);
+        private static void Postfix(PixelWindow __instance) => WindowSync.LocalWindowShown(__instance);
+    }
+
+    // 双击打开物品窗口走的是带位置的 Show，不经过上面那个无参的 Show
+    [HarmonyPatch(typeof(PixelWindow), nameof(PixelWindow.Show), new[] { typeof(Vector2), typeof(Vector2), typeof(bool) })]
+    internal static class Win_ShowAt
+    {
+        private static void Postfix(PixelWindow __instance) => WindowSync.LocalWindowShown(__instance);
     }
 
     [HarmonyPatch(typeof(PixelWindow), nameof(PixelWindow.Hide), new Type[0])]
     internal static class Win_Hide
     {
-        private static void Postfix(PixelWindow __instance) => WindowSync.LocalItemWindow(__instance, false);
+        private static void Postfix(PixelWindow __instance) => WindowSync.LocalWindowHidden(__instance);
+    }
+
+    [HarmonyPatch(typeof(ItemMouseDoubleClickHandler), nameof(ItemMouseDoubleClickHandler.OpenContentAction))]
+    internal static class Win_OpenContent
+    {
+        private static void Postfix(GameItem newItem) => WindowSync.LocalOpenedByItem(newItem, newItem?.contentWindow);
+    }
+
+    [HarmonyPatch(typeof(ItemMouseDoubleClickHandler), nameof(ItemMouseDoubleClickHandler.OpenExamineAction))]
+    internal static class Win_OpenExamine
+    {
+        private static void Postfix(GameItem newItem) => WindowSync.LocalOpenedByItem(newItem, newItem?.examineWindow);
+    }
+
+    // "使用"物品打开纸张界面（报纸、说明卡、合同……）
+    [HarmonyPatch(typeof(GameItem), nameof(GameItem.ActivateSlotItem))]
+    internal static class Win_Activate
+    {
+        private static void Prefix(out int __state) => __state = WindowSync.OpenPaperCount();
+        private static void Postfix(GameItem __instance, int __state) => WindowSync.LocalActivated(__instance, __state);
     }
 
     [HarmonyPatch(typeof(PhoneUIManager), nameof(PhoneUIManager.OpenUI))]

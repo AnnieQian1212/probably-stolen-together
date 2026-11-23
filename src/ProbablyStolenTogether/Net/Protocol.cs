@@ -10,7 +10,7 @@ namespace ProbablyStolenTogether.Net
     /// </summary>
     public static class Protocol
     {
-        public const int Version = 4;
+        public const int Version = 5;
 
         /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
         public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
@@ -320,6 +320,10 @@ namespace ProbablyStolenTogether.Net
         public MsgType Type => MsgType.Cursor;
         public float U, V;
         public bool InGameArea;
+        /// <summary>鼠标键是否按着（左键或右键）。</summary>
+        public bool Pressed;
+        /// <summary>按下次数（到 255 后从 0 重来）。光标消息可能丢，接收方看它变没变来判断有没有新的点击。</summary>
+        public byte Clicks;
 
         public void Write(NetWriter w)
         {
@@ -327,6 +331,8 @@ namespace ProbablyStolenTogether.Net
             w.Put((ushort)(Math.Max(0f, Math.Min(1f, U)) * 65535f));
             w.Put((ushort)(Math.Max(0f, Math.Min(1f, V)) * 65535f));
             w.Put(InGameArea);
+            w.Put(Pressed);
+            w.Put(Clicks);
         }
 
         public void Read(NetReader r)
@@ -334,6 +340,8 @@ namespace ProbablyStolenTogether.Net
             U = r.GetUShort() / 65535f;
             V = r.GetUShort() / 65535f;
             InGameArea = r.GetBool();
+            Pressed = r.GetBool();
+            Clicks = r.GetByte();
         }
     }
 
@@ -407,6 +415,7 @@ namespace ProbablyStolenTogether.Net
         Reported = 16,         // 当前顾客被举报了
         NonShootable = 32,     // 当前顾客不能再开枪（例如挨了一枪没死）
         ShotgunUnlocked = 64,  // PlayerStore.isShootingUnlocked
+        PosterPulled = 128,    // 营养果海报掀开了（后面的暗格露出来）
     }
 
     /// <summary>格子引用：固定的格子用 Kind 区分；容器物品里的格子用 Kind = Container + 容器物品的 uniqueId。</summary>
@@ -501,18 +510,21 @@ namespace ProbablyStolenTogether.Net
         StackItem = 2,       // A=物品 id, B=目标物品 id, E=数量
         GrabItem = 3,        // A=物品 id（开始拖动，申请锁定）
         ReleaseItem = 4,     // A=物品 id（放下或取消，释放锁定）
-        Shutter = 10,        // 点卷帘门（开店直接执行；关店发起投票）
+        Shutter = 10,        // 点卷帘门（开店、关店都发起投票）
         Bell = 11,           // 按铃叫下一位 / 赶走顾客
         Report = 12,         // 按举报按钮
         Shotgun = 13,        // A=1 举起霰弹枪 / 0 放下
         ShotgunFire = 14,    // 开枪
+        Poster = 15,         // 点营养果海报（掀开/放下）
+        Cassette = 16,       // 磁带机按钮：A=CassetteOp
+        SharedPanel = 17,    // 两人共用的界面开关：A=哪个界面（1=配给站交易）, B=1 打开 / 0 关上
         DialogueAdvance = 20,// 推进对话（Space 或点气泡）
         DialogueChoice = 21, // A=选项序号
         ClickCustomer = 22,  // 点顾客（打开交易平板）
         Confront = 23,       // 当面质问：A=勾选的瑕疵（第 1-5 项的位掩码）, B=物品 id
         Negotiation = 30,    // A=NegotiationButton, B=参数（行物品 id 等）
         Bargain = 31,        // A=BargainType, B=百分比
-        Bedroll = 40,        // 点床铺（打开结算平板）
+        Bedroll = 40,        // 点床铺（发起睡觉投票，通过后打开结算平板）
         EndOfDayReady = 41,  // A=1 准备 / 0 取消
         EndOfDayService = 42,// S=服务 id, A=1 勾选 / 0 取消
         StoreDoor = 43,      // 点店门（发起出门投票）
@@ -556,6 +568,9 @@ namespace ProbablyStolenTogether.Net
         ChecksumMismatch = 7,// 客机发现校验值不一致，请主机也导出状态
         Shooting = 8,        // A=ShootOp：举枪、放下、开枪、枪战结束的黑屏
         SecGuard = 9,        // A=第几个安全官（1/2）, B=1 进店 / 2 离开, S=形象
+        Cassette = 10,       // 主机按了磁带机按钮，客机照着按：A=CassetteOp
+        SharedPanel = 11,    // 两人共用的界面开关：A=哪个界面（1=配给站交易）, B=1 打开 / 0 关上
+        CommissaryState = 12,// 配给站买完东西：A=剩下的代币, B=这件商品剩下的库存, S=商品 id
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
     }
@@ -692,7 +707,7 @@ namespace ProbablyStolenTogether.Net
 
     // ───────────── 投票和一天的流程 ─────────────
 
-    public enum VoteKind : byte { CloseShop = 1, GoOutside = 2, Travel = 3, ReturnToStore = 4 }
+    public enum VoteKind : byte { CloseShop = 1, GoOutside = 2, Travel = 3, ReturnToStore = 4, OpenShop = 5, Sleep = 6 }
 
     public sealed class VoteMsg : IMessage
     {

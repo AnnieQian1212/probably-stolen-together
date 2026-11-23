@@ -85,10 +85,15 @@ namespace ProbablyStolenTogether.Debugging
         {
             yield return Wait(() => MainMenuUIController.Instance != null, 60f);
             yield return Delay(3f);
-            // 选存档那一页摆 8 秒（开窗口测试时给人看存档列表的格式），能建出来就算通过
+            // "创建房间"打开的是游戏自己的读档界面：摆 8 秒给人看，能打开、处在选存档状态就算通过；关掉后回到联机面板首页
             UI.CoopPanel.DevShowPickSlot();
-            Record("联机面板的选存档页能打开", UI.CoopPanel.IsOpen, UI.CoopPanel.IsOpen ? "已打开" : "没打开");
-            yield return Delay(8f);
+            Record("创建房间打开游戏自己的读档界面", LoadGameUI.IsOpen && UI.CoopPanel.PickingSaveForRoom, $"读档界面 {LoadGameUI.IsOpen}，选存档状态 {UI.CoopPanel.PickingSaveForRoom}");
+            yield return Delay(2f);
+            yield return Shot("save_picker");
+            yield return Delay(6f);
+            LoadGameUI.Close();
+            yield return null;
+            Record("关掉读档界面后回到联机面板", !UI.CoopPanel.PickingSaveForRoom && UI.CoopPanel.IsOpen, $"联机面板 {UI.CoopPanel.IsOpen}");
             UI.CoopPanel.Close();
             Log($"开房间（端口 {Port}）并读档槽位 {Slot}");
             if (!CoopSession.HostIp(Port)) { Record("开房间", false, CoopSession.StatusDetail); yield return Finish(); yield break; }
@@ -134,6 +139,8 @@ namespace ProbablyStolenTogether.Debugging
                         case "reconnect": yield return MidBusinessReconnect(); break;
                         case "confront": yield return ConfrontTest(); break;
                         case "shotgun": yield return ShotgunTest(); break;
+                        case "evening": yield return Evening(); break;
+                        case "extras": yield return Extras(); break;
                         default: Log("不认识的步骤 " + step); break;
                     }
                 }
@@ -402,6 +409,7 @@ namespace ProbablyStolenTogether.Debugging
             if (CoopSession.IsConnected) yield break;
             yield return Delay(2f);
             Record("主机进入等待重连", DisconnectFlow.HostWaiting, "");
+            yield return Shot("waiting_reconnect");
             string during = Report();
             Log("等待客机重新加入");
             yield return Wait(() => CoopWorld.HostActive, 240f);
@@ -663,6 +671,220 @@ namespace ProbablyStolenTogether.Debugging
             }
             Record("客机推进对话、选选项", true, $"推进 {advances} 次，选项 {choices} 次");
             Record("对话气泡里的文字两边一样", bubbleMismatch == 0, $"比较 {bubbleShown} 次，不一样 {bubbleMismatch} 次");
+        }
+
+        /// <summary>
+        /// 一整个晚上：客机发起关店 → 出门 → 选背包 → 去配给站 → 回店 → 睡觉换日，关键画面两边都截屏。
+        /// </summary>
+        private static IEnumerator Evening()
+        {
+            for (int i = 0; i < 6 && !StoreFlow.ShutterWouldClose(); i++)
+            {
+                if (PlayerStore.Instance.currentClientInstance != null) PlayerStore.Instance.DismissCurrentClient();
+                yield return Delay(4f);
+            }
+            yield return ClientDo("shutter");
+            yield return Delay(1.2f);
+            yield return ShotBoth("close_vote");
+            yield return Wait(() => PlayerStore.Instance.storeState != PlayerStore.StoreState.OPEN, 20f);
+            Record("客机发起关店、投票通过后关店", PlayerStore.Instance.storeState != PlayerStore.StoreState.OPEN, $"状态 {PlayerStore.Instance.storeState}");
+            yield return Delay(4f);
+            yield return ShotBoth("closed");
+
+            yield return ClientDo("door");
+            yield return Delay(1.2f);
+            yield return ShotBoth("go_out_vote");
+            yield return Delay(3f);
+            yield return ShotBoth("backpack");
+            var bpWin = EmporiumEntry.Instance.responseWindowClosable;
+            bool centered = false;
+            try
+            {
+                var c = bpWin.rectTransform.position;
+                centered = bpWin.IsVisible() && Mathf.Abs(c.x - Screen.width / 2f) < Screen.width * 0.3f;
+            }
+            catch { }
+            Record("主机的选背包窗口在屏幕中间附近", centered, bpWin != null ? $"位置 {bpWin.rectTransform.position}，屏幕 {Screen.width}x{Screen.height}" : "-");
+            yield return ClientDo("pick", "0");
+            Record("客机选背包", (LastReply?.S ?? "").StartsWith("ok"), LastReply?.S ?? "");
+            yield return Wait(MapOpen, 15f);
+            yield return Delay(1.5f);
+            yield return ShotBoth("map");
+
+            // 主机提议去配给站：之前主机发起时客机直接出发、主机留在店里（杰克逊博士那次）
+            MapUIManager.Instance.Travel(AfterhourLocation.Get(AfterhourLocation.COMMISSARY));
+            yield return Delay(1.2f);
+            yield return ShotBoth("travel_vote");
+            yield return Wait(() => MapUIManager.Instance?.Current?.Id == AfterhourLocation.COMMISSARY, 20f);
+            Record("主机提议去配给站、客机同意后两边都到达", MapUIManager.Instance?.Current?.Id == AfterhourLocation.COMMISSARY, MapUIManager.Instance?.Current?.Id ?? "-");
+            yield return Delay(4f);
+            yield return ShotBoth("commissary");
+            yield return Converge("到达配给站后两边一致", 15f);
+
+            CommissaryUIManager.Instance.OpenUI();
+            yield return Delay(1.5f);
+            yield return ClientDo("commissarystate");
+            Record("主机打开配给站交易，客机也打开", LastReply?.S2 == "open", LastReply?.S2 ?? "(客机没回复)");
+            yield return ShotBoth("commissary_trade");
+            CommissaryUIManager.Instance.CloseUI();
+            yield return Delay(1.5f);
+            yield return ClientDo("commissarystate");
+            Record("主机关上配给站交易，客机也关上", LastReply?.S2 == "closed", LastReply?.S2 ?? "(客机没回复)");
+
+            yield return ClientDo("return");
+            yield return Wait(() => !MapOpen() && !(MapUIManager.Instance != null && MapUIManager.Instance.IsOutside), 20f);
+            Record("客机提议回店、投票后回店", !MapOpen() && !(MapUIManager.Instance != null && MapUIManager.Instance.IsOutside), "");
+            yield return Delay(4f);
+            yield return ShotBoth("back_home");
+            yield return Converge("回店后两边一致", 20f);
+
+            // 再出门一次：客机发起去垃圾场（用户看到店里的东西叠在外面画面上的那次）
+            yield return ClientDo("door");
+            yield return Delay(3.5f);
+            yield return ClientDo("pick", "0");
+            yield return Wait(MapOpen, 15f);
+            yield return Delay(1.5f);
+            var dump = AfterhourLocation.Get(AfterhourLocation.DUMPING_GROUND);
+            if (MapOpen() && dump != null && dump.IsAvailable())
+            {
+                yield return ClientDo("travel", AfterhourLocation.DUMPING_GROUND);
+                yield return Wait(() => MapUIManager.Instance?.Current?.Id == AfterhourLocation.DUMPING_GROUND, 20f);
+                Record("客机提议去垃圾场、投票后两边都到达", MapUIManager.Instance?.Current?.Id == AfterhourLocation.DUMPING_GROUND, MapUIManager.Instance?.Current?.Id ?? "-");
+                yield return Delay(4f);
+                yield return ShotBoth("dumping_ground");
+                Record("到垃圾场后主机的店铺窗口都还藏着", StoreWindowsHidden(out string shown), shown);
+                yield return Converge("到达垃圾场后两边一致", 15f);
+                yield return ClientDo("return");
+                yield return Wait(() => !MapOpen() && !(MapUIManager.Instance != null && MapUIManager.Instance.IsOutside), 20f);
+                yield return Delay(4f);
+                yield return Converge("从垃圾场回店后两边一致", 20f);
+            }
+            else
+            {
+                Log($"今晚不能再去垃圾场（地图 {MapOpen()}，可去 {dump?.IsAvailable()}），跳过");
+                if (MapOpen()) MapUIManager.Instance.CloseUI();
+                yield return Delay(2f);
+            }
+
+            yield return EndDay();
+        }
+
+        /// <summary>店里的小东西：营养果海报、磁带机、物品窗口（标记模式和同步模式）。</summary>
+        private static IEnumerator Extras()
+        {
+            // ── 海报：客机掀开，主机执行，两边一样；主机放下，客机跟着 ──
+            bool before = StorePoster.Instance != null && StorePoster.Instance.isPulled;
+            yield return ClientDo("poster");
+            yield return Wait(() => StorePoster.Instance.isPulled != before, 5f);
+            yield return Delay(1.5f);
+            yield return ClientDo("posterstate");
+            Record("客机点海报，主机执行，两边一样", StorePoster.Instance.isPulled != before && LastReply?.S2 == PosterState(), $"主机 {PosterState()} / 客机 {LastReply?.S2}");
+            yield return ShotBoth("poster");
+            StorePoster.Instance.OnClick();
+            yield return Delay(1.5f);
+            yield return ClientDo("posterstate");
+            Record("主机点海报，客机跟着", StorePoster.Instance.isPulled == before && LastReply?.S2 == PosterState(), $"主机 {PosterState()} / 客机 {LastReply?.S2}");
+
+            // ── 磁带机：客机按播放，主机执行，客机照着按，两边状态一样 ──
+            yield return ClientDo("cassette", "play");
+            yield return Delay(2f);
+            yield return ClientDo("cassettestate");
+            Record("客机按磁带机播放，两边状态一样", LastReply?.S2 == CassetteState(), $"主机 {CassetteState()} / 客机 {LastReply?.S2}");
+            PressCassette("stop");
+            yield return Delay(2f);
+            yield return ClientDo("cassettestate");
+            Record("主机按磁带机停止，客机跟着", LastReply?.S2 == CassetteState(), $"主机 {CassetteState()} / 客机 {LastReply?.S2}");
+
+            // ── 物品窗口：标记模式（默认）——客机打开一个容器，主机那件物品上出现标记 ──
+            bool syncWas = Config.SyncWindows.Value;
+            if (syncWas) Config.SyncWindows.Set(false);
+            yield return ClientDo("openwin");
+            string r = LastReply?.S ?? "";
+            if (!r.StartsWith("uid="))
+            {
+                Record("找到能打开窗口的物品", false, r);
+                yield break;
+            }
+            int uid = int.Parse(r.Substring(4));
+            yield return Wait(() => UI.WindowMarkers.DevHasMark(uid), 5f);
+            Record("客机打开物品窗口，主机那件物品上出现标记", UI.WindowMarkers.DevHasMark(uid), $"物品 {uid} {CoopWorld.FindItem(uid)?.identifier}");
+            yield return Delay(0.5f);
+            yield return ShotBoth("window_marker");
+            yield return ClientDo("closewin", uid.ToString());
+            yield return Wait(() => !UI.WindowMarkers.DevHasMark(uid), 5f);
+            Record("客机关上窗口，标记消失", !UI.WindowMarkers.DevHasMark(uid), "");
+
+            // ── 同步模式：主机打开"两边同步打开窗口"，客机打开同一件，主机这边也打开 ──
+            Config.SyncWindows.Set(true);
+            yield return ClientDo("openwin", uid.ToString());
+            yield return Wait(() => WinOpen(uid), 5f);
+            Record("同步模式：客机打开物品窗口，主机也打开", WinOpen(uid), "");
+            yield return Delay(0.5f);
+            yield return ShotBoth("window_sync");
+            yield return ClientDo("closewin", uid.ToString());
+            yield return Wait(() => !WinOpen(uid), 5f);
+            Record("同步模式：客机关上，主机也关上", !WinOpen(uid), "");
+            Config.SyncWindows.Set(syncWas);
+            yield return Converge("店里的小东西测完两边一致", 15f);
+        }
+
+        /// <summary>出门时游戏会藏起来的店铺窗口（展示柜、磁带机、文件、柜台……）是不是都还藏着。</summary>
+        private static bool StoreWindowsHidden(out string shown)
+        {
+            var e = EmporiumEntry.Instance;
+            var list = new List<string>();
+            void Check(string name, PixelWindow w)
+            {
+                try { if (w != null && w.rectTransform.gameObject.activeInHierarchy) list.Add(name); } catch { }
+            }
+            Check("showcase", e.showcaseWindow);
+            Check("cassette", e.cassettePlayerWindow);
+            Check("doc", e.docInvWindow);
+            Check("front", e.frontInvWindow);
+            Check("trash", e.trashInvWindow);
+            shown = list.Count == 0 ? "都藏着" : "露出来的：" + string.Join(", ", list);
+            return list.Count == 0;
+        }
+
+        private static string PosterState() => StorePoster.Instance == null ? "none" : (StorePoster.Instance.isPulled ? "pulled" : "down");
+
+        private static void PressCassette(string op)
+        {
+            var machine = EmporiumEntry.Instance.cassettePlayer;
+            var deck = MachineCassettePlayer.GetCassetteInventory();
+            if (op == "play") MachineCassettePlayer.OnPlayButtonPressed(machine, deck);
+            else MachineCassettePlayer.OnStopButtonPressed(machine);
+        }
+
+        private static string CassetteState()
+        {
+            try
+            {
+                var m = EmporiumEntry.Instance.cassettePlayer;
+                return $"state={m.GetTagReadonly("CASETTE_PLAYER_STATE_INT").GetInt()} track={m.GetTagReadonly("CURRENT_PLAYING_TRACK_ID_TAG").GetString()}";
+            }
+            catch (Exception e) { return "出错 " + e.Message; }
+        }
+
+        /// <summary>找一件能打开窗口的物品（后仓里有内容窗口的，例如储物箱、背包）；给了 id 就用那件。</summary>
+        private static GameItem WindowTestItem(int uid)
+        {
+            if (uid != 0) return CoopWorld.FindItem(uid);
+            // 店里任何一件自己的、有内容窗口的物品（储物箱、背包、容器……），先挑后仓里的
+            var all = CoopWorld.BuildIndex().Values.Where(i => i is GameItemElement && i.contentWindow != null && GeneralHelper.IsItemOwned(i)).ToList();
+            var back = new HashSet<GameItem>(EmporiumEntry.Instance?.GetBackInvItems() ?? new List<GameItem>());
+            return all.FirstOrDefault(back.Contains) ?? all.FirstOrDefault();
+        }
+
+        private static bool WinOpen(int uid)
+        {
+            var item = CoopWorld.FindItem(uid);
+            return item?.contentWindow != null && item.contentWindow.IsVisible();
+        }
+
+        private static bool CommissaryOpen()
+        {
+            try { return CommissaryUIManager.Instance != null && CommissaryUIManager.Instance.panel.activeSelf; } catch { return false; }
         }
 
         private static IEnumerator GoOutside()
@@ -940,6 +1162,7 @@ namespace ProbablyStolenTogether.Debugging
                     case "negostate": extra = NegoState(); break;
                     case "gunstate": extra = GunState(); break;
                     case "hud": extra = UI.Overlay.ShownStatus; break;
+                    case "shot": CoopRunner.DevCoroutines.Enqueue(Shot(arg)); break;
                     case "hudtoggle": UI.Overlay.ToggleHud(); extra = Config.ShowHud.Value ? "on" : "off"; break;
                     case "panel":
                         if (arg == "open") UI.CoopPanel.Open(); else UI.CoopPanel.Close();
@@ -1013,6 +1236,21 @@ namespace ProbablyStolenTogether.Debugging
                     case "advance": DialogUIManager.Instance.OnAdvancePressed(); break;
                     case "choice": DialogUIManager.Instance.SelectChoice(int.Parse(arg)); break;
                     case "bedroll": UnityEngine.Object.FindObjectOfType<StoreBedroll>().OnClick(); break;
+                    case "poster": StorePoster.Instance.OnClick(); break;
+                    case "posterstate": extra = PosterState(); break;
+                    case "cassette": PressCassette(arg); break;
+                    case "cassettestate": extra = CassetteState(); break;
+                    case "openwin":
+                        {
+                            var w = WindowTestItem(arg == "" ? 0 : int.Parse(arg));
+                            if (w == null) { result = "没有能打开的物品"; break; }
+                            ItemMouseDoubleClickHandler.current.OpenContentAction(w, (Vector2)((GameItemElement)w).rectTransform.position);
+                            result = "uid=" + w.uniqueId;
+                            break;
+                        }
+                    case "closewin": CoopWorld.FindItem(int.Parse(arg))?.CloseContentWindow(); break;
+                    case "winopen": extra = WinOpen(int.Parse(arg)) ? "open" : "closed"; break;
+                    case "commissarystate": extra = CommissaryOpen() ? "open" : "closed"; break;
                     case "endday": EndOfDayUIManager.Instance.OnEndDayButtonClick(); break;
                     case "door":
                         UnityEngine.Object.FindObjectOfType<StoreDoor>().Clicked();
@@ -1061,7 +1299,40 @@ namespace ProbablyStolenTogether.Debugging
         {
             if (!Active) return;
             Log($"自动同意投票 #{voteId}");
-            CoopRunner.After(1f * Slow, () => answer(voteId, true));
+            // 等 2.5 秒再点，开窗口测试时能截到投票窗口
+            CoopRunner.After(2.5f * Slow, () => answer(voteId, true));
+        }
+
+        private static int _shotNo;
+
+        /// <summary>
+        /// 开发版截屏：等这一帧画完，读屏幕像素存成 PNG，放在 ModData\probably_stolen_together\shots\。
+        /// 用 ReadPixels + 游戏给 mod 的数据目录，不用 ScreenCapture（扫描器把它算作文件权限）。无窗口模式下没有画面，跳过。
+        /// </summary>
+        internal static IEnumerator Shot(string name)
+        {
+            if (Application.isBatchMode) yield break;
+            yield return new WaitForEndOfFrame();
+            try
+            {
+                int w = Screen.width, h = Screen.height;
+                var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                tex.Apply();
+                byte[] png = tex.EncodeToPNG();
+                UnityEngine.Object.Destroy(tex);
+                string file = $"shots/{Role}_{++_shotNo:00}_{name}.png";
+                ModHelper.WriteModDataFileBytes(ModInfo.Id, file, png);
+                Log("截屏 " + file);
+            }
+            catch (Exception e) { Log("截屏失败: " + e.Message); }
+        }
+
+        /// <summary>两边同时截屏（客机那边通过测试命令）。</summary>
+        private static IEnumerator ShotBoth(string name)
+        {
+            yield return ClientDo("shot", name);
+            yield return Shot(name);
         }
     }
 }

@@ -378,7 +378,7 @@ namespace ProbablyStolenTogether.Sync
             if (item == null || !CoopWorld.HostActive) return true;
             if (Holders.TryGetValue(item.uniqueId, out int holder) && holder == 2)
             {
-                UI.Overlay.Toast(L.T("toast_item_held_by", CoopSession.Remote?.Name ?? "P2"), 2f);
+                UI.Overlay.Toast(L.T("toast_item_held_by", UI.Overlay.Partner()), 2f);
                 return false;
             }
             Holders[item.uniqueId] = 1;
@@ -787,7 +787,7 @@ namespace ProbablyStolenTogether.Sync
         {
             if (m.Granted || LocalHeld == null || LocalHeld.uniqueId != m.UniqueId) return;
             // 被对方先抓到了：取消本地的拖动
-            UI.Overlay.Toast(L.T("toast_item_held_by", CoopSession.Remote?.Name ?? "P1"), 2f);
+            UI.Overlay.Toast(L.T("toast_item_held_by", UI.Overlay.Partner()), 2f);
             try
             {
                 if (_dragHandler != null) EndDragMethod?.Invoke(_dragHandler, new object[] { true });

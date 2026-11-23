@@ -15,7 +15,7 @@ namespace ProbablyStolenTogether.UI
     /// </summary>
     internal static class CoopPanel
     {
-        private enum Page { Main, PickSlot, JoinCode, Status }
+        private enum Page { Main, JoinCode, Status }
 
         private const string WindowId = "probably_stolen_together:coop";
         private const float ButtonWidth = 260f;
@@ -45,13 +45,51 @@ namespace ProbablyStolenTogether.UI
         }
 
 #if COOP_DEV
-        /// <summary>自动测试用：直接打开选存档那一页（开窗口测试时给人看格式）。</summary>
-        internal static void DevShowPickSlot()
-        {
-            Open();
-            Show(Page.PickSlot);
-        }
+        /// <summary>自动测试用：打开"创建房间"时的选存档界面（开窗口测试时给人看格式）。</summary>
+        internal static void DevShowPickSlot() => OpenGameLoadScreen();
 #endif
+
+        // ───────────── 创建房间：借用游戏自己的读档界面选存档 ─────────────
+
+        /// <summary>
+        /// 正在用游戏的读档界面给"创建房间"选存档。这期间在读档界面里点"读取"，
+        /// 会先建 Steam 房间、建好后再按游戏原来的方式读档（见 HostPick_LoadSlot 补丁）。
+        /// </summary>
+        internal static bool PickingSaveForRoom { get; private set; }
+
+        /// <summary>
+        /// 打开游戏自己的读档界面（和主菜单"读取存档"一模一样，用户 2026-11-23 要求存档列表格式和官方一致）。
+        /// 游戏自己的检查（存档丢了、损坏、语言不同、试玩版存档）照常进行，只换掉最后读档的那一步。
+        /// </summary>
+        private static void OpenGameLoadScreen()
+        {
+            Close();
+            PickingSaveForRoom = true;
+            LoadGameUI.Open();
+            if (!LoadGameUI.IsOpen)
+            {
+                PickingSaveForRoom = false;
+                Show(Page.Main);
+            }
+        }
+
+        /// <summary>读档界面里选好了存档（补丁调用）。返回 true = 已经接手，游戏不要自己读档。</summary>
+        internal static bool OnGameLoadPicked(int slotId, string file)
+        {
+            if (!PickingSaveForRoom) return false;
+            PickingSaveForRoom = false;
+            LoadGameUI.Close();
+            HostSteam(slotId, file);
+            return true;
+        }
+
+        /// <summary>读档界面关掉了：没选存档就回到联机面板首页。</summary>
+        internal static void OnGameLoadScreenClosed()
+        {
+            if (!PickingSaveForRoom) return;
+            PickingSaveForRoom = false;
+            if (!CoopSession.IsActive) Show(Page.Main);
+        }
 
         /// <summary>每帧：状态页上的文字跟着会话状态刷新，状态类型变了就整页重建。</summary>
         public static void Update()
@@ -99,7 +137,6 @@ namespace ProbablyStolenTogether.UI
             switch (page)
             {
                 case Page.Main: BuildMain(b); break;
-                case Page.PickSlot: BuildPickSlot(b); break;
                 case Page.JoinCode: BuildJoinCode(b); break;
                 case Page.Status: BuildStatus(b); break;
             }
@@ -155,109 +192,13 @@ namespace ProbablyStolenTogether.UI
         {
             bool inMenu = SceneManager.GetActiveScene().name == "EmporiumMenu";
             Header(b, L.T("main_header"));
+            if (!SteamLobby.SteamReady) b.AddWarning(L.T("sess_steam_unavailable"));
             b.AddSpace(10f);
             b.BeginColumn(8f, TextAnchor.UpperCenter);
-            Button(b, L.T("main_host"), () => Show(Page.PickSlot), inMenu);
+            Button(b, L.T("main_host"), OpenGameLoadScreen, inMenu && SteamLobby.SteamReady);
             Button(b, L.T("main_join_code"), () => Show(Page.JoinCode), inMenu);
             b.End();
             BottomRow(b, (L.T("btn_close"), Close));
-        }
-
-        private static void BuildPickSlot(CustomUIBuilder b)
-        {
-            Header(b, L.T("slot_header"));
-            // 选好存档就直接建 Steam 房间（联机只走 Steam，用户 2026-11-23 决定删掉 IP 直连）
-            if (!SteamLobby.SteamReady) b.AddWarning(L.T("sess_steam_unavailable"));
-            var slots = ListSlotIds();
-            if (slots.Count == 0)
-            {
-                b.AddWarning(L.T("slot_none"));
-            }
-            else
-            {
-                b.BeginScrollFlexible(200f);
-                foreach (int id in slots) SlotRow(b, id);
-                b.End();
-            }
-            BottomRow(b, (L.T("btn_back"), () => Show(Page.Main)));
-        }
-
-        /// <summary>
-        /// 一个存档一行，内容和格式照游戏自己的读档界面（LoadGameUI 的存档条）：
-        /// 开局图标、存档名、"第 X 天 | ₵信用点"、存档时间、版本，右边是游戏自己的"读取"按钮。文字和颜色都用游戏的。
-        /// </summary>
-        private static void SlotRow(CustomUIBuilder b, int slot)
-        {
-            SavePreviewData p = null;
-            try { p = SaveUIManager.GetPreview(slot); } catch (Exception e) { CoopLog.Warn($"读取存档 {slot} 的预览失败: {e.Message}"); }
-            string name = p != null ? p.GetDisplayName() : $"{L.T("slot_unnamed")} #{slot}";
-            Action pick = () => HostSteam(slot);
-
-            b.BeginPanel(-1f, -1f, TextAnchor.MiddleLeft, 8f, 0f);
-            b.BeginRow(12f, TextAnchor.MiddleLeft);
-            Sprite icon = p != null ? SlotIcon(p) : null;
-            if (icon != null) b.AddImage(icon, 38f, 38f);
-
-            b.BeginColumn(2f, TextAnchor.MiddleLeft);
-            b.AddHeader(name);
-            b.Last.SetTextColor(NewGameStyle.LOAD_TITLE_COLOR);
-            if (p != null)
-            {
-                b.AddLabel(SlotDayAndMoney(p));
-                b.Last.SetTextColor(NewGameStyle.LOAD_INFO_COLOR);
-            }
-            b.End();
-
-            b.AddFlexibleSpace();
-            if (p != null)
-            {
-                b.BeginColumn(2f, TextAnchor.MiddleRight);
-                b.AddLabel(p.lastSaveDateTime.ToString("dd/MM/yyyy - HH:mm:ss"));
-                b.Last.SetTextColor(NewGameStyle.LOAD_DATE_COLOR);
-                b.AddLabel(SlotVersion(p));
-                b.Last.SetTextColor(NewGameStyle.LOAD_VERSION_COLOR);
-                b.End();
-            }
-            b.AddButton(SlotLoadLabel(), pick);
-            b.Last.SetFixedWidth(160f);
-            if (!SteamLobby.SteamReady) b.Last.SetInteractable(false);
-            b.End();
-            b.End();
-        }
-
-        // 下面几个和 LoadGameUI 里的写法一样；游戏的文字表出错时退回简单写法，不让整页建不出来
-        private static string SlotDayAndMoney(SavePreviewData p)
-        {
-            try { return LocHelper.GetLocalizedMechanic("mech_day_label", p.dayCount) + " | " + LocHelper.GetLocalizedUI("network_ui_cost", p.credit); }
-            catch { return $"{p.dayCount} | {p.credit}"; }
-        }
-
-        private static string SlotVersion(SavePreviewData p)
-        {
-            try { return LocHelper.GetLocalizedOrDefault("MainMenu", "load_version", "Version: {0}", p.version); }
-            catch { return p.version ?? ""; }
-        }
-
-        private static string SlotLoadLabel()
-        {
-            try { return LocHelper.GetLocalizedMainMenu("load_button"); }
-            catch { return "Load"; }
-        }
-
-        private static Sprite SlotIcon(SavePreviewData p)
-        {
-            try
-            {
-                Sprite sprite = IconProvider.Instance != null ? IconProvider.Instance.GetIcon(p.startType, p.startScenarioId) : null;
-                if (sprite == null && p.startType == NewGameData.StartType.MODDED)
-                {
-                    var scenario = StartingScenario.Get(p.startScenarioId);
-                    if (scenario != null && !string.IsNullOrEmpty(scenario.iconKey) && CustomUIManager.Instance != null)
-                        sprite = CustomUIManager.Instance.GetSprite(scenario.iconKey);
-                }
-                return sprite;
-            }
-            catch { return null; }
         }
 
         private static void BuildJoinCode(CustomUIBuilder b)
@@ -380,13 +321,13 @@ namespace ProbablyStolenTogether.UI
 
         // ───────────── 动作 ─────────────
 
-        private static void HostSteam(int slot)
+        private static void HostSteam(int slot, string file)
         {
             _statusError = null;
             // 大厅建好后才读档进店；建大厅期间面板显示"正在创建"
             CoopSession.HostSteam(() =>
             {
-                if (LoadSlot(slot)) Close();
+                if (LoadSlot(slot, file)) Close();
             });
             Show(Page.Status);
         }
@@ -416,27 +357,16 @@ namespace ProbablyStolenTogether.UI
             catch (Exception e) { CoopLog.Warn("打开 Steam 好友列表失败: " + e.Message); }
         }
 
-        /// <summary>存档列表，顺序和游戏的读档界面一样（最近存的在前）。</summary>
-        private static List<int> ListSlotIds()
-        {
-            try { return SaveUIManager.GetOrderedSlotIds().ToList(); }
-            catch (Exception e)
-            {
-                CoopLog.Error("读取存档列表失败: " + e);
-                return new List<int>();
-            }
-        }
-
         /// <summary>
         /// 按游戏自己的读档流程载入存档（和读档界面的 LoadSlot 一样：设置 NewGameData 后进入游戏场景）。
         /// 不做文件存在/完整性检查，因为 SaveFiles 整个类标了 [ModRestricted("files")]，而本 mod 不声明 files 能力。
         /// </summary>
-        private static bool LoadSlot(int slotId)
+        private static bool LoadSlot(int slotId, string file)
         {
             try
             {
                 NewGameData.Instance.saveSlot = slotId;
-                NewGameData.Instance.saveFile = null;
+                NewGameData.Instance.saveFile = file;
                 CoopLog.Info($"主机读档：槽位 {slotId}");
                 MainMenuUIController.Instance.StartNewGameClick();
                 return true;
@@ -469,5 +399,18 @@ namespace ProbablyStolenTogether.UI
             _statusError = L.T("err_overlay", url);
             Show(Page.Status);
         }
+    }
+
+    // 创建房间时借用游戏的读档界面：最后读档的那一步换成"先建 Steam 房间再读档"
+    [HarmonyLib.HarmonyPatch(typeof(LoadGameUI), "LoadSlot")]
+    internal static class HostPick_LoadSlot
+    {
+        private static bool Prefix(int slotId, string file) => !CoopPanel.OnGameLoadPicked(slotId, file);
+    }
+
+    [HarmonyLib.HarmonyPatch(typeof(LoadGameUI), "OnWindowClosed")]
+    internal static class HostPick_Closed
+    {
+        private static void Postfix() => CoopPanel.OnGameLoadScreenClosed();
     }
 }

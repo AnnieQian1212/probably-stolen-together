@@ -29,6 +29,13 @@ namespace ProbablyStolenTogether.Sync
         public static Vector2 RemoteUv { get; private set; }
         public static bool RemoteInArea { get; private set; }
         public static bool HasRemote => Samples.Count > 0;
+        /// <summary>对方现在按着鼠标键。</summary>
+        public static bool RemotePressed { get; private set; }
+        /// <summary>对方按下鼠标的次数（变了就是有新的点击）。</summary>
+        public static int RemoteClicks { get; private set; }
+
+        private static byte _localClicks;
+        private static bool _lastSentPressed;
         public static float SecondsSinceRemoteUpdate => Time.unscaledTime - _lastReceive;
 
         public static void Init()
@@ -43,18 +50,23 @@ namespace ProbablyStolenTogether.Sync
             if (!CoopSession.IsConnected) return;
             float now = Time.unscaledTime;
 
-            // 发送
+            // 发送；按下、松开鼠标时马上发，不等下一次
+            bool clicked = Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1);
+            if (clicked) _localClicks++;
+            bool pressed = Input.GetMouseButton(0) || Input.GetMouseButton(1);
+            bool buttonChanged = clicked || pressed != _lastSentPressed;
             float interval = 1f / Mathf.Clamp(Config.CursorSendRate.Value, 5, 60);
-            if (now >= _nextSend)
+            if (now >= _nextSend || buttonChanged)
             {
                 _nextSend = now + interval;
                 Vector2 uv = ScreenToUv(Input.mousePosition, out bool inArea);
                 // 光标没动时每秒只发一次保活
-                if ((uv - _lastSentUv).sqrMagnitude > 1e-8f || now - _lastKeepAlive > 1f)
+                if (buttonChanged || (uv - _lastSentUv).sqrMagnitude > 1e-8f || now - _lastKeepAlive > 1f)
                 {
                     _lastSentUv = uv;
                     _lastKeepAlive = now;
-                    CoopSession.Send(new CursorMsg { U = uv.x, V = uv.y, InGameArea = inArea }, Delivery.Unreliable);
+                    _lastSentPressed = pressed;
+                    CoopSession.Send(new CursorMsg { U = uv.x, V = uv.y, InGameArea = inArea, Pressed = pressed, Clicks = _localClicks }, Delivery.Unreliable);
                 }
             }
 
@@ -95,6 +107,8 @@ namespace ProbablyStolenTogether.Sync
         {
             var c = (CursorMsg)m;
             _lastReceive = Time.unscaledTime;
+            RemotePressed = c.Pressed;
+            RemoteClicks = c.Clicks;
             Samples.Add(new Sample { Time = _lastReceive, Uv = new Vector2(c.U, c.V), InArea = c.InGameArea });
             if (Samples.Count > MaxSamples) Samples.RemoveAt(0);
         }

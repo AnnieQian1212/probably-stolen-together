@@ -5,7 +5,7 @@ using UnityEngine;
 namespace ProbablyStolenTogether.Sync
 {
     /// <summary>
-    /// 两人投票（关店、出门、去哪、回店）：一方发起，另一方弹窗"同意 / 拒绝"，双方都同意才由主机执行。
+    /// 两人投票（开店、关店、出门、去哪、回店、睡觉）：一方发起，另一方弹窗"同意 / 拒绝"，双方都同意才由主机执行。
     /// 同一时间只有一个投票；60 秒没回复算拒绝。投票状态只在主机上保存。
     /// </summary>
     internal static class Votes
@@ -71,7 +71,7 @@ namespace ProbablyStolenTogether.Sync
             if (proposer == 1)
             {
                 CoopSession.Send(msg, Delivery.Reliable);
-                UI.Overlay.Toast(L.T("toast_vote_waiting", CoopSession.Remote?.Name ?? "P2"), 3f);
+                UI.Overlay.Toast(L.T("toast_vote_waiting", UI.Overlay.Partner()), 3f);
             }
             else
             {
@@ -91,7 +91,7 @@ namespace ProbablyStolenTogether.Sync
                 CoopSession.Send(new VoteResultMsg { VoteId = v.Id, Kind = v.Kind, Accepted = accepted }, Delivery.Reliable);
             if (!accepted)
             {
-                if (v.Proposer == 1) UI.Overlay.Toast(L.T("toast_vote_rejected", CoopSession.Remote?.Name ?? "P2"), 3f);
+                if (v.Proposer == 1) UI.Overlay.Toast(L.T("toast_vote_rejected", UI.Overlay.Partner()), 3f);
                 return;
             }
             try
@@ -106,7 +106,7 @@ namespace ProbablyStolenTogether.Sync
         private static void OnResult(VoteResultMsg m)
         {
             if (_shownVoteId == m.VoteId) CloseDialog();
-            if (!m.Accepted) UI.Overlay.Toast(L.T("toast_vote_rejected", CoopSession.Remote?.Name ?? "P1"), 3f);
+            if (!m.Accepted) UI.Overlay.Toast(L.T("toast_vote_rejected", UI.Overlay.Partner()), 3f);
         }
 
         // ───────────── 弹窗 ─────────────
@@ -114,8 +114,7 @@ namespace ProbablyStolenTogether.Sync
         private static void ShowDialog(VoteMsg m)
         {
             var ui = CustomUIManager.Instance;
-            string who = m.Proposer == CoopWorld.LocalPlayer ? CoopSession.LocalName : (CoopSession.Remote?.Name ?? $"P{m.Proposer}");
-            string text = Describe(m.Kind, $"P{m.Proposer} {who}", m.Label);
+            string text = Describe(m.Kind, UI.Overlay.Who(m.Proposer), m.Label);
             if (ui == null)
             {
                 // 没有窗口系统（不应该发生）：直接同意，免得卡住
@@ -165,6 +164,8 @@ namespace ProbablyStolenTogether.Sync
                 case VoteKind.GoOutside: return L.T("vote_go_outside", who);
                 case VoteKind.Travel: return L.T("vote_travel", who, label);
                 case VoteKind.ReturnToStore: return L.T("vote_return", who);
+                case VoteKind.OpenShop: return L.T("vote_open_shop", who);
+                case VoteKind.Sleep: return L.T("vote_sleep", who);
                 default: return kind.ToString();
             }
         }

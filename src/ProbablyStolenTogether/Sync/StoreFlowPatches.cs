@@ -24,10 +24,15 @@ namespace ProbablyStolenTogether.Sync
         private static bool Prefix()
         {
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Shutter); return false; }
-            // 现在关不了店时让原方法照常执行（它自己什么也不做），不发起投票
+            // 开店、关店都要两人同意。现在开不了也关不了时让原方法照常执行（它自己什么也不做），不发起投票
             if (Gate.Host() && StoreFlow.ShutterWouldClose())
             {
                 StoreFlow.HostProposeClose(1);
+                return false;
+            }
+            if (Gate.Host() && CoopSession.IsConnected && StoreFlow.ShutterWouldOpen())
+            {
+                StoreFlow.HostProposeOpen(1);
                 return false;
             }
             return true;
@@ -330,12 +335,14 @@ namespace ProbablyStolenTogether.Sync
 
     // ───────────── 结算平板、换日 ─────────────
 
+    // 睡觉（店里点床铺、外面点睡觉）：两人都同意才睡（用户 2026-11-23）
     [HarmonyPatch(typeof(StoreBedroll), nameof(StoreBedroll.OnClick))]
     internal static class Day_Bedroll
     {
         private static bool Prefix()
         {
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Bedroll); return false; }
+            if (Gate.Host() && CoopSession.IsConnected && StoreFlow.CanSleepNow()) { StoreFlow.HostProposeSleep(1); return false; }
             return true;
         }
     }
@@ -346,6 +353,7 @@ namespace ProbablyStolenTogether.Sync
         private static bool Prefix()
         {
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Bedroll); return false; }
+            if (Gate.Host() && CoopSession.IsConnected) { StoreFlow.HostProposeSleep(1); return false; }
             return true;
         }
     }
@@ -483,8 +491,12 @@ namespace ProbablyStolenTogether.Sync
             return true;
         }
 
-        private static void Postfix(AfterhourLocation location)
+        // Harmony 的 Postfix 在 Prefix 拦下原方法时也会执行：主机点地点发起投票时原方法没跑，不能告诉客机"出发了"
+        // （之前就是这样：客机直接去了博士那，主机还在店里，投票也没人回）。原方法自己也可能直接返回（地点不可用、已经在路上），
+        // 所以只在真的开始出发（IsInTransit）时才通知客机。
+        private static void Postfix(AfterhourLocation location, bool __runOriginal)
         {
+            if (!__runOriginal || MapUIManager.Instance == null || !MapUIManager.Instance.IsInTransit) return;
             if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostTraveled(location);
         }
     }

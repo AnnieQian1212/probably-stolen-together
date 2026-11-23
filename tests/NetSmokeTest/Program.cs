@@ -102,6 +102,8 @@ namespace NetSmokeTest
 
             var cursor = RoundTrip(new CursorMsg { U = 0.25f, V = 0.75f, InGameArea = true });
             Check(Math.Abs(cursor.U - 0.25f) < 1e-4 && Math.Abs(cursor.V - 0.75f) < 1e-4 && cursor.InGameArea, "Cursor 量化精度");
+            var press = RoundTrip(new CursorMsg { U = 0.5f, V = 0.5f, InGameArea = true, Pressed = true, Clicks = 255 });
+            Check(press.Pressed && press.Clicks == 255, "Cursor 按下状态和点击次数");
 
             var ping = RoundTrip(new PingMsg { SentAt = 123.456 });
             Check(Math.Abs(ping.SentAt - 123.456) < 1e-9, "Ping 字段");
