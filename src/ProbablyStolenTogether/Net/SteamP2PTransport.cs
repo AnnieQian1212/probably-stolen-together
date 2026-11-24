@@ -11,7 +11,7 @@ namespace ProbablyStolenTogether.Net
     ///
     /// 每个包第一个字节是包类型：Hello/HelloAck 建立连接（相当于 TCP 的魔数交换），Data 承载会话消息，Bye 主动断开。
     /// 主机只接受 <see cref="AcceptFrom"/> 允许的 SteamID（也就是自己大厅里的成员）。
-    /// 注意：可靠包最大约 1MB，不可靠包约 1200 字节；更大的数据（阶段 8 的完整快照）要在上层分片。
+    /// 注意：可靠包最大约 1MB，不可靠包约 1200 字节。更大的消息由这一层自动拆成多个 Fragment 包，对方收齐后再交给会话层。
     /// </summary>
     public sealed class SteamP2PTransport : ITransport
     {
@@ -22,7 +22,12 @@ namespace ProbablyStolenTogether.Net
         private const float ConnectTimeoutSeconds = 45f;
         public const int MaxReliablePayload = 1000 * 1024;
 
-        private enum PacketKind : byte { Hello = 1, HelloAck = 2, Data = 3, Bye = 4 }
+        // 分片：一片最多 512KB；整条消息最多 64MB（防止对方发来离谱的长度占满内存）
+        private const int FragmentSize = 512 * 1024;
+        private const int MaxMessageBytes = 64 * 1024 * 1024;
+        private const int FragmentHeader = 9; // 包类型 1 + 总长度 4 + 本片起点 4
+
+        private enum PacketKind : byte { Hello = 1, HelloAck = 2, Data = 3, Bye = 4, Fragment = 5 }
 
         private sealed class Peer
         {
@@ -32,6 +37,9 @@ namespace ProbablyStolenTogether.Net
             public float LastReceive;
             public float StartedAt;
             public float NextHello;
+            // 正在接收的大消息
+            public byte[] Frag;
+            public int FragGot;
         }
 
         private readonly Dictionary<ulong, Peer> _bySteam = new Dictionary<ulong, Peer>();
@@ -200,10 +208,53 @@ namespace ProbablyStolenTogether.Net
                     DataReceived?.Invoke(p.Id, _rx, 1, length - 1);
                     return;
 
+                case PacketKind.Fragment:
+                    if (p == null || !p.Connected || length <= FragmentHeader) return;
+                    p.LastReceive = now;
+                    ReceiveFragment(p, length);
+                    return;
+
                 case PacketKind.Bye:
                     if (p != null) Drop(p, "RemoteConnectionClose", sendBye: false);
                     return;
             }
+        }
+
+        /// <summary>
+        /// 收一片大消息。同一通道的可靠包按顺序到达，所以只接受"正好接在已收部分后面"的一片；
+        /// 顺序不对（例如中途有一片发送失败）就丢掉整条，不把拼错的数据交给会话层。
+        /// </summary>
+        private void ReceiveFragment(Peer p, int length)
+        {
+            int total = ReadInt(_rx, 1);
+            int at = ReadInt(_rx, 5);
+            int n = length - FragmentHeader;
+            if (at == 0)
+            {
+                p.Frag = total > 0 && total <= MaxMessageBytes ? new byte[total] : null;
+                p.FragGot = 0;
+            }
+            if (p.Frag == null || p.Frag.Length != total || at != p.FragGot || at + n > total)
+            {
+                CoopLog.Warn($"大消息分片不连续（总长 {total}，起点 {at}，已收 {p.FragGot}），丢弃这条消息");
+                p.Frag = null;
+                p.FragGot = 0;
+                return;
+            }
+            Buffer.BlockCopy(_rx, FragmentHeader, p.Frag, at, n);
+            p.FragGot += n;
+            if (p.FragGot < total) return;
+            var whole = p.Frag;
+            p.Frag = null;
+            p.FragGot = 0;
+            DataReceived?.Invoke(p.Id, whole, 0, total);
+        }
+
+        private static int ReadInt(byte[] b, int at) => b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24);
+
+        private static void WriteInt(byte[] b, int at, int v)
+        {
+            b[at] = (byte)v; b[at + 1] = (byte)(v >> 8); b[at + 2] = (byte)(v >> 16); b[at + 3] = (byte)(v >> 24);
         }
 
         // ───────────── 发送 ─────────────
@@ -222,7 +273,7 @@ namespace ProbablyStolenTogether.Net
             if (!_byId.TryGetValue(peerId, out var p) || !p.Connected) return;
             if (length + 1 > MaxReliablePayload)
             {
-                CoopLog.Error($"消息太大（{length} 字节），Steam P2P 一次最多约 1MB，需要分片");
+                SendFragmented(p, data, offset, length);
                 return;
             }
             if (_tx.Length < length + 1) _tx = new byte[Math.Max(length + 1, _tx.Length * 2)];
@@ -232,6 +283,33 @@ namespace ProbablyStolenTogether.Net
             var mode = delivery == Delivery.Reliable || length + 1 > 1100 ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay;
             if (!SteamNetworking.SendP2PPacket(p.SteamId, _tx, (uint)(length + 1), mode, Channel))
                 CoopLog.Warn($"SendP2PPacket 失败（{length} 字节）");
+        }
+
+        /// <summary>超过约 1MB 的消息拆成多个可靠包发送（2026-11-23 实测：加入后有 1~2MB 的物品消息被 Steam 拒收，客机就缺了东西）。</summary>
+        private void SendFragmented(Peer p, byte[] data, int offset, int length)
+        {
+            if (length > MaxMessageBytes)
+            {
+                CoopLog.Error($"消息太大（{length} 字节），超过 {MaxMessageBytes} 字节上限，没有发送");
+                return;
+            }
+            if (_tx.Length < FragmentSize + FragmentHeader) _tx = new byte[FragmentSize + FragmentHeader];
+            int pieces = 0;
+            for (int at = 0; at < length; at += FragmentSize)
+            {
+                int n = Math.Min(FragmentSize, length - at);
+                _tx[0] = (byte)PacketKind.Fragment;
+                WriteInt(_tx, 1, length);
+                WriteInt(_tx, 5, at);
+                Buffer.BlockCopy(data, offset + at, _tx, FragmentHeader, n);
+                if (!SteamNetworking.SendP2PPacket(p.SteamId, _tx, (uint)(n + FragmentHeader), EP2PSend.k_EP2PSendReliable, Channel))
+                {
+                    CoopLog.Warn($"SendP2PPacket 失败（大消息第 {pieces + 1} 片，共 {length} 字节）");
+                    return;
+                }
+                pieces++;
+            }
+            CoopLog.Info($"大消息（类型 {(data.Length > offset ? data[offset] : 0)}，{length} 字节）分 {pieces} 片发送");
         }
 
         public void DisconnectPeer(int peerId)

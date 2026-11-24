@@ -53,5 +53,11 @@ namespace ProbablyStolenTogether.Patches
             CoopLog.Info("客机：跳过初始存档（PlayerStore.InitialSave）");
             return false;
         }
+
+        // 主机：新游戏的初始存档写完 = 开局准备好了（新游戏不会触发 OnGameLoadedLate）
+        private static void Postfix()
+        {
+            if (CoopSession.IsHost) Sync.Snapshot.OnHostWorldReady();
+        }
     }
 }

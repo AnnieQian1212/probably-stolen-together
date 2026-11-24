@@ -63,7 +63,13 @@ namespace ProbablyStolenTogether.Sync
         }
 
         /// <summary>主机读档进店后（或者客机从快照载入后）游戏会触发这个事件。</summary>
-        private static void OnGameLoadedLate()
+        private static void OnGameLoadedLate() => OnHostWorldReady();
+
+        /// <summary>
+        /// 主机的店准备好了（读档完成，或者新游戏的初始存档写完）：客机已经连着、还没拿到快照的话，现在发。
+        /// 新游戏不会触发 OnGameLoadedLate，以前客机在主机开局时连上就一直收不到快照（用户 2026-11-23：主机在开局的时候客机加入，看不到主机画面）。
+        /// </summary>
+        internal static void OnHostWorldReady()
         {
             if (CoopSession.IsHost && CoopSession.IsConnected && !CoopWorld.RemoteWorldReady && Outgoing.Count == 0)
                 CoopRunner.After(1f, () => { if (CoopSession.IsConnected && !CoopWorld.RemoteWorldReady && Outgoing.Count == 0) SendToClient(SnapshotReason.Join); });

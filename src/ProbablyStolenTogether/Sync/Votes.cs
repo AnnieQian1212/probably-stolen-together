@@ -27,6 +27,7 @@ namespace ProbablyStolenTogether.Sync
         private static Active _hostVote;      // 主机：正在进行的投票
         private static int _nextId = 1;
         private static int _shownVoteId;      // 本机弹窗正在显示的投票
+        private static int _askedVoteId;      // 客机：最近一次问过本机的投票（结果出来时，被拒绝 = 本机自己拒绝或没回答）
         private static CustomUIWindow _window;
 
         public static bool HostHasVote => _hostVote != null;
@@ -106,7 +107,8 @@ namespace ProbablyStolenTogether.Sync
         private static void OnResult(VoteResultMsg m)
         {
             if (_shownVoteId == m.VoteId) CloseDialog();
-            if (!m.Accepted) UI.Overlay.Toast(L.T("toast_vote_rejected", UI.Overlay.Partner()), 3f);
+            // 只有本机发起的提议被拒绝时才提示"对方拒绝了"；本机自己点了拒绝不提示（用户 2026-11-23：客机拒绝时客机显示主机拒绝）
+            if (!m.Accepted && m.VoteId != _askedVoteId) UI.Overlay.Toast(L.T("toast_vote_rejected", UI.Overlay.Partner()), 3f);
         }
 
         // ───────────── 弹窗 ─────────────
@@ -123,6 +125,7 @@ namespace ProbablyStolenTogether.Sync
                 return;
             }
             _shownVoteId = m.VoteId;
+            if (!CoopSession.IsHost) _askedVoteId = m.VoteId;
             // 放在最上面的 overlay 层：店里的 meta 层会被地图、对话、交易平板这些界面盖住，
             // 用户实测时主机就看不到客机发起的关店、回店投票（反馈第 12 条）
             // 样式指定成原来的 Meta（overlay 层默认是另一套样式，字小、按钮是灰的）

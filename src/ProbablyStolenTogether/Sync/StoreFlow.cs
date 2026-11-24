@@ -170,7 +170,11 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.StackItem:
                         case RequestKind.GrabItem:
                         case RequestKind.ReleaseItem:
+                        case RequestKind.UseOnItem:
                             ItemSync.HostHandleRequest(req); break;
+                        case RequestKind.MachineWidget:
+                        case RequestKind.ItemToggle:
+                            MachineSync.HostHandle(req); break;
                         case RequestKind.Shutter: HostShutter(2); break;
                         case RequestKind.Bell: HostBell(); break;
                         case RequestKind.Report: using (CoopWorld.Apply()) StoreSecButton.Instance?.OnClick(); break;
@@ -303,10 +307,24 @@ namespace ProbablyStolenTogether.Sync
 
         private static int _customerSeq;
 
-        internal static void SendCustomer(StoreClientInstance inst, bool present)
+        // 早上的特殊访客（黑帮、安全官、杀手、卡特尔、Lou）：游戏在 PlayerStore.SetupWaitingClient 里随机挑人物图，
+        // 直接把人摆在窗口前，不走 GetNextClient。记下它挑的图，连同访客一起发给客机（用户 2026-11-23：特殊人物的对话客机看不到）
+        internal static bool CapturingMorningSprites;
+        internal static readonly List<string> MorningSpriteKeys = new List<string>();
+
+        internal static void HostMorningVisitor(string id)
+        {
+            var inst = PlayerStore.Instance?.currentClientInstance;
+            if (inst == null) return;
+            CoopLog.Info($"早上的特殊访客 {id}，人物图 {string.Join(",", MorningSpriteKeys)}");
+            SendCustomer(inst, present: true, immediate: true, spriteKeys: MorningSpriteKeys);
+        }
+
+        internal static void SendCustomer(StoreClientInstance inst, bool present, bool immediate = false, List<string> spriteKeys = null)
         {
             if (!CoopWorld.HostActive) return;
-            var msg = new CustomerMsg { Present = present, Seq = ++_customerSeq };
+            var msg = new CustomerMsg { Present = present, Seq = ++_customerSeq, Immediate = immediate };
+            if (spriteKeys != null) msg.SpriteKeys = new List<string>(spriteKeys);
             if (present && inst != null)
             {
                 var c = inst.GetClientBlueprint();
@@ -314,6 +332,8 @@ namespace ProbablyStolenTogether.Sync
                 msg.DisplayName = c.displayName ?? "";
                 try { msg.SpriteName = c.GetSprite(); } catch { msg.SpriteName = c.spriteName ?? ""; }
                 msg.Intent = (int)c.clientIntent;
+                msg.BubbleColor = c.bubbleColor ?? "DEFAULT";
+                msg.Faction = c.clientFaction ?? "NONE";
                 msg.Dismissable = c.dismissable;
                 msg.UseBudget = c.useClientBudget;
                 msg.Budget = c.GetBudget();
@@ -352,6 +372,8 @@ namespace ProbablyStolenTogether.Sync
                         displayName = m.DisplayName,
                         spriteName = m.SpriteName,
                         clientIntent = (StoreClient.ClientIntent)m.Intent,
+                        bubbleColor = string.IsNullOrEmpty(m.BubbleColor) ? "DEFAULT" : m.BubbleColor,
+                        clientFaction = string.IsNullOrEmpty(m.Faction) ? "NONE" : m.Faction,
                         dismissable = m.Dismissable,
                         useClientBudget = m.UseBudget,
                         buyPriceModifier = m.BuyMod,
@@ -370,13 +392,33 @@ namespace ProbablyStolenTogether.Sync
                     ApplyShootFlags(shell, (CustomerShootFlags)m.ShootFlags);
                     shell.mainDialogue = null; // 主对话由主机一句句发过来
 
+                    // 早上的特殊访客：用主机挑的人物图（带随从时访客是中间那张）
+                    if (m.SpriteKeys.Count == 3) shell.spriteName = m.SpriteKeys[1];
+                    else if (m.SpriteKeys.Count == 1) shell.spriteName = m.SpriteKeys[0];
+
                     StoreClientMono.Instance.image.sprite = SpriteDict.Instance.ShowClientSprite(shell.GetSprite());
                     NegociationUIManager.Instance.currentNegociatedItem = null;
                     store.currentClientInstance = StoreClientInstance.CreateClientInstance(shell);
-                    StoreUIManager.Instance.QueueClientArriveAnimation();
+                    if (m.Immediate) ClientPlaceMorningVisitor(m);
+                    else StoreUIManager.Instance.QueueClientArriveAnimation();
                 }
             }
             catch (Exception e) { CoopLog.Warn("显示顾客出错: " + e); }
+        }
+
+        /// <summary>和 PlayerStore.SetupWaitingClient 一样把人直接摆在窗口前（不走进来），带随从的话随从也摆上，图用主机挑的。</summary>
+        private static void ClientPlaceMorningVisitor(CustomerMsg m)
+        {
+            var ui = StoreUIManager.Instance;
+            if (ui == null) return;
+            ui.clientGameObject.SetImmediatlyArrive();
+            if (m.SpriteKeys.Count == 3)
+            {
+                ui.secGameObject.SetImmediatlyArrive();
+                ui.secGameObject2.SetImmediatlyArrive();
+                if (!string.IsNullOrEmpty(m.SpriteKeys[0])) ui.secGameObject.image.sprite = SpriteDict.Instance.ShowClientSprite(m.SpriteKeys[0]);
+                if (!string.IsNullOrEmpty(m.SpriteKeys[2])) ui.secGameObject2.image.sprite = SpriteDict.Instance.ShowClientSprite(m.SpriteKeys[2]);
+            }
         }
 
         // ═════════════ 5. 对话 ═════════════

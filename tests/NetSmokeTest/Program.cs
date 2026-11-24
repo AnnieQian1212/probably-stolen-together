@@ -138,6 +138,19 @@ namespace NetSmokeTest
             Check(cust.Present && cust.Seq == 5 && cust.DisplayName == "拾荒者" && cust.Budget == 1500 && cust.BuyTags.Count == 1 && cust.QueueLeft == 2
                 && cust.ShootFlags == (int)(CustomerShootFlags.Arrestable | CustomerShootFlags.SurvivesShot), "Customer 字段（含能不能开枪）");
 
+            var morning = RoundTrip(new CustomerMsg { Present = true, BubbleColor = "sec", Faction = "SEC", Immediate = true, SpriteKeys = new List<string> { "sec3", "sec1", "sec7" } });
+            Check(morning.BubbleColor == "sec" && morning.Faction == "SEC" && morning.Immediate && morning.SpriteKeys.Count == 3 && morning.SpriteKeys[2] == "sec7", "Customer 早上特殊访客（气泡颜色、直接站好、随从的图）");
+
+            var machineInv = InvRef.ContainerOf(-101, 7);
+            Check(machineInv.IsContainer && machineInv.ContainerIndex == 7 && machineInv.Owner == -101 && new InvRef(InvRef.Container, 5).ContainerIndex == 0, "机器里第几个格子的引用");
+            var mInv = RoundTrip(new InvStateMsg { Inv = InvRef.ContainerOf(77, InvRef.MaxContainerSlots - 1), Items = new List<ItemSlot>() });
+            Check(mInv.Inv.IsContainer && mInv.Inv.ContainerIndex == InvRef.MaxContainerSlots - 1 && mInv.Inv.Owner == 77, "机器格子引用收发");
+
+            var use = RoundTrip(new RequestMsg { Kind = RequestKind.UseOnItem, A = 11, B = -12 });
+            Check(use.Kind == RequestKind.UseOnItem && use.A == 11 && use.B == -12, "把物品用在物品上的请求");
+            var widget = RoundTrip(new RequestMsg { Kind = RequestKind.MachineWidget, A = 5, B = 3, C = 4, D = -2500, E = 7500 });
+            Check(widget.Kind == RequestKind.MachineWidget && widget.D == -2500 && widget.E == 7500, "机器控件请求");
+
             var line = RoundTrip(new DialogueLineMsg { LineId = 9, Title = "PLAYER", Text = "你好", Choices = new List<string> { "买", "不买" }, ChoiceEnabled = new List<bool> { true, false } });
             Check(line.Choices.Count == 2 && line.Choices[1] == "不买" && !line.ChoiceEnabled[1], "DialogueLine 选项");
 

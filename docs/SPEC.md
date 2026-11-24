@@ -253,6 +253,14 @@
 | 62 | 选背包：主机用游戏的窗口，客机弹出一个文字列表 | 两边都用游戏原版的选背包窗口，位置也和单人一样（用户 2026-11-23："选背包界面很奇怪，还是按照原版来"）。客机点了选项不在本地执行，改成发请求给主机，谁先选算谁的；主机打开地图后客机的窗口才关。窗口开着时左上角的联机信息先隐藏，免得挡住窗口标题 | `StoreResponse.ShowAfterhourResponse`、`EmporiumEntry.FindChoiceAction` |
 | 63 | 房间码加入（第 21 条的降级方案） | 删掉（用户 2026-11-23）。只从 Steam 好友列表"加入游戏"；主机状态页只留"打开好友列表"。从"创建房间"打开的读档界面标题改成"创建房间"，平常从主菜单打开的还是"载入游戏" | `UI/CoopPanel.cs`、`LoadGameUI.Open` |
 | 64 | 联机面板首页（只剩"创建房间"一个按钮） | 删掉（用户 2026-11-23）。主菜单"联机"直接打开游戏的读档界面（标题"创建房间"），关掉就回主菜单；正在联机、刚失败或被拒时还是显示状态页。Steam 没启动时显示状态页并提示 | `UI/CoopPanel.cs` |
+| 65 | （未提）超过约 1MB 的消息 | Steam 传输层自动分片：拆成 512KB 一片的可靠包，对方收齐再交给会话层，顺序不对就丢掉整条。2026-11-23 实测日志：加入后有几条 1.2~2MB 的物品消息被 Steam 拒收（以前直接丢掉），客机就缺了东西 | `SteamP2PTransport` |
+| 66 | （未提）物品里的格子 | 一件物品可以有好几个格子：格子引用 = 物品 uniqueId + 第几个格子（`InvRef.Kind = 100 + 序号`，普通容器还是第 0 个）。按游戏的节点树（`GraphNodeStorage.children`）找到窗口里所有格子，机器、自动售货机、加了扩展包的储物箱里的东西都同步（反馈：放进搅拌机和其他机器里的东西对方看不到） | `CoopWorld.ContentsOf` |
+| 67 | （未提）机器上的按钮、单选、滑块、电源开关 | 客机只在本机改控件的样子，操作发给主机，主机对同一台机器的同一个控件（按窗口里的顺序编号）照做，结果由物品同步发回；客机收到主机改过的机器标签后调用一次 `onLoaded` 刷新控件。磁带机仍走自己的同步 | `MachineSync`、`MachineryButton.OnSelect`、`MachineryRadioButton.SetOn`、`MachinerySlider.SetValue/EndDrag`、`MachineryRangeSlider`、`GameItem.ToggleSlotItem` |
+| 68 | （未提）把物品用在物品上（刀杀/宰老鼠、手术工具掏鱼子、螺丝刀、焊枪……） | 客机只发请求，主机按游戏的顺序（`ItemBehaviourManager.Target` → 再检查一次 → `GameItem.Target`）执行，结果由物品同步发回（反馈：客机杀不死老鼠、手术工具没法掏鱼子） | `GameItem.Target` |
+| 69 | （未提）早上的特殊访客（黑帮、安全官、杀手、卡特尔、Lou） | 主机记下游戏随机挑的人物图，连同访客一起发给客机，客机直接把人（和两个随从）摆在窗口前；顾客的对话气泡颜色、阵营也发过去（安全官是蓝色气泡）（反馈：特殊人物的对话客机看不到） | `PlayerStore.SetupWaitingClient`、`SpriteDict.ShowClientSprite` |
+| 70 | （未提）客机在主机开局时连上 | 主机新游戏的初始存档写完后也发快照（新游戏不会触发 `OnGameLoadedLate`，以前客机就一直等着） | `PlayerStore.InitialSave` |
+| 71 | 投票被拒绝的提示 | 只有自己发起的提议被拒绝时才提示"对方 拒绝了"；自己点了拒绝不提示（反馈：客机拒绝时客机显示主机拒绝） | `Votes.OnResult` |
+| 72 | 回到主菜单 | 回主菜单就结束联机（主机关房间、客机断开），清掉旧的联机状态。以前主机回主菜单后房间还开着，别人进不来，自己也加入不了别人 | `CoopRunner.OnSceneLoaded` |
 | 38 | 关店：任何一方都可以点，先到先得（第 24 条补充） | 两人都同意才关店（用户 2026-11-22 确认） | `StoreShutterButton.EndAndClose` → `PlayerStore.EndDay` |
 | 39 | 出门：选背包和目的地合成一次提议 | 拆成三步：出门投票 → 选背包（先选定的算）→ 目的地投票（用户 2026-11-22 确认） | `StoreDoor.Clicked`、`StoreResponse.ShowAfterhourResponse`、`MapUIManager.Travel` |
 | 37 | 按 F8 手动导出状态 | F8 和它的画面提示只在开发版里有，正式版不编译进去；自动导出在正式版里只写文件不显示（用户 2026-11-22 要求） | `COOP_DEV` 编译符号（Debug 配置定义） |

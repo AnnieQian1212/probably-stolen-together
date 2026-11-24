@@ -10,7 +10,7 @@ namespace ProbablyStolenTogether.Net
     /// </summary>
     public static class Protocol
     {
-        public const int Version = 5;
+        public const int Version = 6;
 
         /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
         public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
@@ -418,22 +418,30 @@ namespace ProbablyStolenTogether.Net
         PosterPulled = 128,    // 营养果海报掀开了（后面的暗格露出来）
     }
 
-    /// <summary>格子引用：固定的格子用 Kind 区分；容器物品里的格子用 Kind = Container + 容器物品的 uniqueId。</summary>
+    /// <summary>
+    /// 格子引用：固定的格子用 Kind 区分；物品里的格子用 Kind = Container + 第几个格子，Owner = 物品的 uniqueId。
+    /// 普通容器只有一个格子（第 0 个，Kind = Container，和以前一样）；机器、自动售货机、加了扩展包的储物箱有好几个。
+    /// </summary>
     public struct InvRef : IEquatable<InvRef>
     {
         public byte Kind;
         public int Owner;
 
         public const byte Container = 100;
+        /// <summary>一件物品最多同步这么多个格子（Kind 是一个字节）。</summary>
+        public const int MaxContainerSlots = 150;
 
         public InvRef(byte kind, int owner = 0) { Kind = kind; Owner = owner; }
         public void Write(NetWriter w) { w.Put(Kind); w.Put(Owner); }
         public static InvRef Read(NetReader r) => new InvRef(r.GetByte(), r.GetInt());
         public bool IsValid => Kind != 0;
+        public bool IsContainer => Kind >= Container;
+        public int ContainerIndex => Kind - Container;
+        public static InvRef ContainerOf(int ownerId, int index) => new InvRef((byte)(Container + index), ownerId);
         public bool Equals(InvRef o) => Kind == o.Kind && Owner == o.Owner;
         public override bool Equals(object obj) => obj is InvRef o && Equals(o);
         public override int GetHashCode() => (Kind * 397) ^ Owner;
-        public override string ToString() => Kind == Container ? $"container:{Owner}" : $"inv:{Kind}";
+        public override string ToString() => IsContainer ? $"container:{Owner}/{ContainerIndex}" : $"inv:{Kind}";
     }
 
     public struct ItemSlot
@@ -534,6 +542,9 @@ namespace ProbablyStolenTogether.Net
         CommissaryBuy = 47,  // S=商品 id
         Scavenge = 48,       // 在垃圾场拾荒
         Feature = 50,        // A=物品 id, B=FeatureOp, C=特征序号
+        MachineWidget = 52,  // 机器窗口里的控件：A=机器 id, B=控件序号, C=MachineSync.WidgetOp, D=值×10000（单选：1 开 / 0 关）, E=范围滑块的上限×10000
+        ItemToggle = 53,     // 物品开关（机器电源等）：A=物品 id
+        UseOnItem = 51,      // 把一个物品用在另一个物品上（刀杀/宰老鼠、手术工具掏鱼子、螺丝刀、焊枪等）：A=拿着的物品 id, B=目标物品 id
     }
 
     public sealed class RequestMsg : IMessage
@@ -635,6 +646,10 @@ namespace ProbablyStolenTogether.Net
         public List<string> BlackTags = new List<string>();
         public List<string> BlackIds = new List<string>();
         public int QueueLeft;
+        public string BubbleColor = "DEFAULT";   // 对话气泡颜色（安全官是 "sec"）
+        public string Faction = "NONE";
+        public bool Immediate;                   // 早上的特殊访客：不走进来，直接站在窗口前
+        public List<string> SpriteKeys = new List<string>(); // 早上的特殊访客用到的人物图：只有访客 [访客]；带两个随从 [随从1, 访客, 随从2]
 
         private static void PutList(NetWriter w, List<string> l) { w.Put((ushort)(l?.Count ?? 0)); if (l != null) foreach (var s in l) w.Put(s ?? ""); }
         private static List<string> GetList(NetReader r) { int n = r.GetUShort(); var l = new List<string>(n); for (int i = 0; i < n; i++) l.Add(r.GetString()); return l; }
@@ -644,6 +659,7 @@ namespace ProbablyStolenTogether.Net
             w.Put(Present); w.Put(Seq); w.Put(Identifier); w.Put(DisplayName); w.Put(SpriteName); w.Put(Intent); w.Put(Dismissable);
             w.Put(UseBudget); w.Put(Budget); w.Put(BuyMod); w.Put(SellMod); w.Put(IsWanted); w.Put(IsAug); w.Put(MultiBuyDisabled);
             PutList(w, Tags); PutList(w, BuyTags); PutList(w, BuyIds); PutList(w, BlackTags); PutList(w, BlackIds); w.Put(QueueLeft); w.Put(ShootFlags);
+            w.Put(BubbleColor ?? "DEFAULT"); w.Put(Faction ?? "NONE"); w.Put(Immediate); PutList(w, SpriteKeys);
         }
 
         public void Read(NetReader r)
@@ -651,6 +667,7 @@ namespace ProbablyStolenTogether.Net
             Present = r.GetBool(); Seq = r.GetInt(); Identifier = r.GetString(); DisplayName = r.GetString(); SpriteName = r.GetString(); Intent = r.GetInt(); Dismissable = r.GetBool();
             UseBudget = r.GetBool(); Budget = r.GetInt(); BuyMod = r.GetInt(); SellMod = r.GetInt(); IsWanted = r.GetBool(); IsAug = r.GetBool(); MultiBuyDisabled = r.GetBool();
             Tags = GetList(r); BuyTags = GetList(r); BuyIds = GetList(r); BlackTags = GetList(r); BlackIds = GetList(r); QueueLeft = r.GetInt(); ShootFlags = r.GetInt();
+            BubbleColor = r.GetString(); Faction = r.GetString(); Immediate = r.GetBool(); SpriteKeys = GetList(r);
         }
     }
 

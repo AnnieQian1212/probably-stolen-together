@@ -142,7 +142,7 @@ namespace ProbablyStolenTogether.Sync
             {
                 if (byInv.ContainsKey(r)) continue;
                 SentInvHash.Remove(r);
-                if (r.Kind == InvRef.Container)
+                if (r.IsContainer)
                     CoopSession.Send(new InvStateMsg { Inv = r, Items = new List<ItemSlot>() }, Delivery.Reliable);
             }
             foreach (int id in SentItemHash.Keys.ToList())
@@ -304,7 +304,42 @@ namespace ProbablyStolenTogether.Sync
                 case RequestKind.StackItem: HostStack(req); break;
                 case RequestKind.GrabItem: HostGrab(req.A); break;
                 case RequestKind.ReleaseItem: if (Holders.TryGetValue(req.A, out int p) && p == 2) Holders.Remove(req.A); break;
+                case RequestKind.UseOnItem: HostUseOnItem(req.A, req.B); break;
             }
+        }
+
+        /// <summary>
+        /// 主机：替客机"把物品 A 用在物品 B 上"。和游戏自己的流程一样：先过一遍 ItemBehaviourManager，再检查一次能不能用，然后 GameItem.Target。
+        /// 结果（老鼠死了、被宰成肉、鱼子罐、鱼的状态……）由平常的物品同步发回客机。
+        /// </summary>
+        private static void HostUseOnItem(int toolId, int targetId)
+        {
+            var tool = CoopWorld.FindItem(toolId);
+            var target = CoopWorld.FindItem(targetId);
+            if (tool == null || target == null)
+            {
+                CoopLog.Warn($"P2 的使用请求无效：物品 {toolId} 或 {targetId} 不存在");
+                ForceResend(tool);
+                ForceResend(target);
+                return;
+            }
+            try
+            {
+                using (CoopWorld.Apply())
+                {
+                    if (!tool.MayTarget(target) || !tool.CanTarget(target))
+                    {
+                        CoopLog.Info($"P2 把 {tool.identifier} 用在 {target.identifier} 上：主机这边不允许");
+                        ForceResend(tool);
+                        ForceResend(target);
+                        return;
+                    }
+                    ItemBehaviourManager.current?.Target(tool, target);
+                    if (tool.MayTarget(target) && tool.CanTarget(target)) tool.Target(target);
+                    CoopLog.Info($"P2 把 {tool.identifier}#{tool.uniqueId} 用在 {target.identifier}#{target.uniqueId} 上");
+                }
+            }
+            catch (Exception e) { CoopLog.Error($"执行 P2 的使用请求出错（{tool.identifier} → {target.identifier}）: {e}"); }
         }
 
         private static void HostMove(RequestMsg req)
@@ -434,7 +469,7 @@ namespace ProbablyStolenTogether.Sync
             if (inv == null)
             {
                 // 容器还没到：先记下，等容器物品到了再应用
-                if (m.Inv.Kind == InvRef.Container) { PendingInv[m.Inv] = m; RequestItem(m.Inv.Owner); }
+                if (m.Inv.IsContainer) { PendingInv[m.Inv] = m; RequestItem(m.Inv.Owner); }
                 return;
             }
             PendingInv.Remove(m.Inv);
@@ -576,9 +611,9 @@ namespace ProbablyStolenTogether.Sync
                 Debugging.FrameProbe.Add("apply.dups", p0);
 #endif
 
-                // 这件物品是容器：之前没法应用的格子状态现在可以应用了
-                var key = new InvRef(InvRef.Container, m.UniqueId);
-                if (PendingInv.TryGetValue(key, out var pending)) ClientApplyInv(pending);
+                // 这件物品有格子：之前没法应用的格子状态现在可以应用了（机器有好几个格子）
+                foreach (var pending in PendingInv.Where(kv => kv.Key.IsContainer && kv.Key.Owner == m.UniqueId).Select(kv => kv.Value).ToList())
+                    ClientApplyInv(pending);
             }
         }
 
@@ -643,7 +678,11 @@ namespace ProbablyStolenTogether.Sync
             foreach (var n in Enumerable.Reverse(nodes))
             {
                 var it = local[n.uniqueId];
-                if (StateHash(it) != before[n.uniqueId]) it.ValidateShapeState();
+                if (StateHash(it) != before[n.uniqueId])
+                {
+                    it.ValidateShapeState();
+                    MachineSync.AfterStateApplied(it);
+                }
             }
             return true;
         }
@@ -754,8 +793,25 @@ namespace ProbablyStolenTogether.Sync
                 CoopLog.Warn($"客机移动请求无法定位格子：{item?.identifier} → {target}");
                 return;
             }
+            // 主机从没告诉过客机的物品 = 客机自己的游戏逻辑刚生成的（主机那边没有）。记一次是什么东西，方便查是哪段逻辑在客机上偷偷跑了
+            if (!HostLocations.ContainsKey(item.uniqueId) && LoggedLocalOnly.Add(item.uniqueId))
+                CoopLog.Warn($"客机想移动一件主机没有的物品：{item.identifier}#{item.uniqueId} → {r}（可能是客机本地生成的）\n" + StackTraceUtility.ExtractStackTrace());
             int pos = RequestMsg.PackPos(shape.minX, shape.minY, shape.orientation, shape.flipped);
             CoopWorld.SendRequest(RequestKind.MoveItem, a: item.uniqueId, b: r.Kind, c: r.Owner, d: pos, e: amount);
+        }
+
+        private static readonly HashSet<int> LoggedLocalOnly = new HashSet<int>();
+
+        /// <summary>
+        /// 客机把一个物品用在另一个物品上（拖到它上面、选中后点它）：只发请求，本地不执行。
+        /// 本地执行的话，效果只在客机这边（杀死的老鼠在主机那边还活着），生成的肉、鱼子罐主机也没有，会被删掉（用户 2026-11-23 实测）。
+        /// </summary>
+        internal static void ClientRequestUse(GameItem tool, GameItem target)
+        {
+            if (tool == null || target == null) return;
+            CoopWorld.SendRequest(RequestKind.UseOnItem, a: tool.uniqueId, b: target.uniqueId);
+            // 本机先播一下工具的使用声音（游戏自己的 Target 最后也是播这个），结果等主机的同步
+            try { AudioManager.Instance?.TryPlayOne(tool.soundUse); } catch { }
         }
 
         internal static void ClientRequestStack(GameItem item, GameItem target, int amount)
@@ -832,6 +888,25 @@ namespace ProbablyStolenTogether.Sync
             __result = 0;
             return false;
         }
+    }
+
+    // 客机："把物品用在物品上"（刀、手术工具、螺丝刀……）所有入口（拖放、选中后点击、多选拖放）最后都调 GameItem.Target → 改成请求
+    [HarmonyPatch(typeof(GameItem), nameof(GameItem.Target))]
+    internal static class Items_Target
+    {
+        private static bool Prefix(GameItem __instance, GameItem targetItem)
+        {
+            if (!ItemSync.ClientInterceptsMoves || targetItem == null) return true;
+            ItemSync.ClientRequestUse(__instance, targetItem);
+            return false;
+        }
+    }
+
+    // 客机：Target 之前的物品行为（目前原版没有，其他 mod 可能加）也只在主机上跑
+    [HarmonyPatch(typeof(ItemBehaviourManager), nameof(ItemBehaviourManager.Target))]
+    internal static class Items_BehaviourTarget
+    {
+        private static bool Prefix() => !ItemSync.ClientInterceptsMoves;
     }
 
     [HarmonyPatch(typeof(SlotMarker), nameof(SlotMarker.AcceptUnchecked))]

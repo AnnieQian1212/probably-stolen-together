@@ -136,11 +136,41 @@ namespace ProbablyStolenTogether.Sync
             yield return (new InvRef(InvCassette), e.cassettePlayerElement);
         }
 
-        /// <summary>物品自己的内容格子（储物箱、垃圾桶、背包等）。没有就返回 null。</summary>
-        public static GameInventory ContentOf(GameItem item)
+        /// <summary>
+        /// 物品自己窗口里的所有格子，按游戏建窗口的顺序（两边由同一段代码建出来，所以顺序一样）。
+        /// 普通容器（储物箱、垃圾桶、背包）就是 contentWindow.child 那一个；机器的格子在面板里面好几层
+        /// （窗口 → 面板行 → 面板 → 进料口 → 格子，或者标签页、堆叠、格子网格），contentWindow.child 是面板行而不是格子，
+        /// 以前只看 child，机器里的东西就从来没同步过（用户 2026-11-23："东西放到搅拌机和其他任何机器里都看不到"）。
+        /// </summary>
+        public static List<GameInventory> ContentsOf(GameItem item)
         {
-            try { return item?.contentWindow?.child as GameInventory; }
-            catch { return null; }
+            var list = new List<GameInventory>();
+            PixelWindow window;
+            try { window = item?.contentWindow; }
+            catch { return list; }
+            if (window == null) return list;
+            CollectInventories(window, list, new HashSet<GraphNodeStorage>(), 0);
+            return list;
+        }
+
+        private static void CollectInventories(GraphNodeStorage node, List<GameInventory> list, HashSet<GraphNodeStorage> seen, int depth)
+        {
+            if (node == null || depth > 10 || !seen.Add(node)) return;
+            if (node is GameItem) return;                                     // 里面的物品由物品遍历自己处理
+            if (node is GameInventory inv) { list.Add(inv); return; }         // 格子下面是物品，不再往下
+            List<GraphNodeStorage> kids;
+            try { kids = node.children; }
+            catch { return; }
+            if (kids == null) return;
+            foreach (var k in kids) CollectInventories(k, list, seen, depth + 1);
+        }
+
+        /// <summary>物品的第 index 个格子；没有就返回 null。</summary>
+        public static GameInventory ContentOf(GameItem item, int index = 0)
+        {
+            if (item == null || index < 0) return null;
+            var list = ContentsOf(item);
+            return index < list.Count ? list[index] : null;
         }
 
         public static InvRef RefOf(GameInventory inv)
@@ -148,21 +178,24 @@ namespace ProbablyStolenTogether.Sync
             if (inv == null) return default;
             foreach (var (r, fixedInv) in FixedInventories())
                 if (fixedInv != null && ReferenceEquals(fixedInv, inv)) return r;
-            // 容器：找到拥有这个格子的物品
+            // 物品里的格子：找到拥有这个格子的物品，再看是它的第几个格子
             var owner = GraphUtils.FindParentType<GameItem>(inv);
-            if (owner != null && ReferenceEquals(ContentOf(owner), inv)) return new InvRef(InvRef.Container, owner.uniqueId);
+            if (owner == null) return default;
+            var list = ContentsOf(owner);
+            for (int i = 0; i < list.Count && i < InvRef.MaxContainerSlots; i++)
+                if (ReferenceEquals(list[i], inv)) return InvRef.ContainerOf(owner.uniqueId, i);
             return default;
         }
 
         public static GameInventory Resolve(InvRef r, Dictionary<int, GameItem> index = null)
         {
             if (!r.IsValid) return null;
-            if (r.Kind == InvRef.Container)
+            if (r.IsContainer)
             {
                 GameItem owner = null;
                 if (index != null) index.TryGetValue(r.Owner, out owner);
                 if (owner == null) owner = FindItem(r.Owner);
-                return ContentOf(owner);
+                return ContentOf(owner, r.ContainerIndex);
             }
             foreach (var (fr, inv) in FixedInventories())
                 if (fr.Kind == r.Kind) return inv;
@@ -189,8 +222,9 @@ namespace ProbablyStolenTogether.Sync
             {
                 if (item == null) continue;
                 visit(item, inv, r);
-                var content = ContentOf(item);
-                if (content != null) Walk(content, new InvRef(InvRef.Container, item.uniqueId), visit, seen, depth + 1);
+                var contents = ContentsOf(item);
+                for (int i = 0; i < contents.Count && i < InvRef.MaxContainerSlots; i++)
+                    Walk(contents[i], InvRef.ContainerOf(item.uniqueId, i), visit, seen, depth + 1);
             }
         }
 

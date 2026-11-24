@@ -68,6 +68,15 @@ namespace ProbablyStolenTogether
             _lastScene = scene.name;
             CoopLog.Info($"场景已加载: {scene.name} ({scene.buildIndex})");
             MainMenuButton.OnSceneLoaded(scene.name);
+            // 回到主菜单 = 这一局联机结束：关掉房间或断开，清掉旧的状态。
+            // 用户 2026-11-23：主机回主菜单后房间还开着（日志里直到退出游戏才结束会话），
+            // 别人从好友列表进来进不去，自己也没法加入别人的房间，联机面板一直显示旧状态。
+            if (scene.name == "EmporiumMenu")
+            {
+                if (CoopSession.IsActive)
+                    CoopSession.Leave("menu");
+                CoopSession.ClearStatus();
+            }
             // 客机从主机的世界回到主菜单：把假存档槽号清掉，免得"继续游戏"去读一个不存在的存档
             if (scene.name == "EmporiumMenu" && NewGameData.Instance != null && NewGameData.Instance.saveSlot == CoopWorld.ClientSlotSentinel)
             {

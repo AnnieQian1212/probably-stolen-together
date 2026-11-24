@@ -109,6 +109,34 @@ namespace ProbablyStolenTogether.Sync
         }
     }
 
+    // 早上的特殊访客：游戏直接把人摆到窗口前（不走 GetNextClient），主机记下随机挑的人物图，一起发给客机
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.SetupWaitingClient))]
+    internal static class Flow_MorningVisitor
+    {
+        private static void Prefix()
+        {
+            if (!CoopSession.IsHost) return;
+            StoreFlow.MorningSpriteKeys.Clear();
+            StoreFlow.CapturingMorningSprites = true;
+        }
+
+        private static void Postfix(string id)
+        {
+            if (!CoopSession.IsHost) return;
+            StoreFlow.CapturingMorningSprites = false;
+            if (Gate.HostBroadcast()) StoreFlow.HostMorningVisitor(id);
+        }
+    }
+
+    [HarmonyPatch(typeof(SpriteDict), nameof(SpriteDict.ShowClientSprite))]
+    internal static class Flow_MorningVisitorSprite
+    {
+        private static void Prefix(string key)
+        {
+            if (StoreFlow.CapturingMorningSprites) StoreFlow.MorningSpriteKeys.Add(key ?? "");
+        }
+    }
+
     [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.TryPlayerDismissCurrentClient))]
     internal static class Flow_TryPlayerDismiss
     {
