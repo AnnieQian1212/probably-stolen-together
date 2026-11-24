@@ -317,7 +317,7 @@ namespace ProbablyStolenTogether.Sync
 
         private static void Postfix(BargainType type, int percent)
         {
-            if (Gate.Host() && NegoGate.LastAllowed) StoreFlow.HostAnnounceClick(1, L.T("nego_bargain", type, percent));
+            if (Gate.Host() && NegoGate.LastAllowed) StoreFlow.HostAnnounceClick(1, L.T("nego_bargain", StoreFlow.BargainName(type), percent));
         }
     }
 

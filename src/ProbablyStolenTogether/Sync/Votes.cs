@@ -123,8 +123,10 @@ namespace ProbablyStolenTogether.Sync
                 return;
             }
             _shownVoteId = m.VoteId;
-            bool inStore = StoreUIManager.Instance != null;
-            var b = ui.CreateWindow(WindowId, L.T("vote_title"), inStore ? "meta" : "menu", ui.optionUIPrefab).SetCloseOnEscape(false);
+            // 放在最上面的 overlay 层：店里的 meta 层会被地图、对话、交易平板这些界面盖住，
+            // 用户实测时主机就看不到客机发起的关店、回店投票（反馈第 12 条）
+            // 样式指定成原来的 Meta（overlay 层默认是另一套样式，字小、按钮是灰的）
+            var b = ui.CreateWindow(WindowId, L.T("vote_title"), CustomUIManager.LAYER_OVERLAY, ui.optionUIPrefab, CustomUIManager.Style.Meta).SetCloseOnEscape(false);
             b.AddHeader(text);
             b.AddSpace(10f);
             b.BeginRow(12f, TextAnchor.MiddleCenter);
@@ -137,10 +139,23 @@ namespace ProbablyStolenTogether.Sync
             b.AddFlexibleSpace();
             b.End();
             _window = b.Show();
+            UI.UiFocus.ClearSelection();
 #if COOP_DEV
             Debugging.AutoTest.OnVoteShown(id, Answer);
 #endif
         }
+
+#if COOP_DEV
+        /// <summary>自动测试用：投票窗口开着，而且在最上面的 overlay 层。</summary>
+        internal static bool DevDialogOnTop() => _window != null && _window.IsAlive && _window.root != null && _window.root.GetComponentInParent<Canvas>()?.rootCanvas?.sortingOrder >= 900;
+
+        internal static string DevDialogInfo()
+        {
+            if (_window == null || !_window.IsAlive || _window.root == null) return "没有投票窗口";
+            var c = _window.root.GetComponentInParent<Canvas>()?.rootCanvas;
+            return c == null ? "找不到画布" : $"画布 {c.name}，排序 {c.sortingOrder}";
+        }
+#endif
 
         private static void Answer(int voteId, bool accept)
         {

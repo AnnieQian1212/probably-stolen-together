@@ -64,12 +64,14 @@ namespace ProbablyStolenTogether.Sync
             var ui = CustomUIManager.Instance;
             if (ui == null) return;
             string name = string.IsNullOrEmpty(_partnerName) ? "P2" : _partnerName;
-            var b = ui.CreateWindow(WindowId, L.T("panel_title"), "meta", ui.optionUIPrefab)
+            // 最上面的 overlay 层，不会被店里的其他界面盖住
+            var b = ui.CreateWindow(WindowId, L.T("panel_title"), CustomUIManager.LAYER_OVERLAY, ui.optionUIPrefab, CustomUIManager.Style.Meta)
                       .SetCloseOnEscape(true)
                       .OnClose(OnWindowClosed);
             b.AddHeader(L.T("wait_header", name));
             b.AddLabel(L.T("wait_reconnecting"));
             _window = b.Show();
+            UI.UiFocus.ClearSelection();
         }
 
         /// <summary>主机自己关掉窗口 = 不等了，继续单人玩。</summary>

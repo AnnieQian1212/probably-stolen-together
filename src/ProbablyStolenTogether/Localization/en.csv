@@ -211,7 +211,7 @@ nego_switch_offer,Switch offer
 # {0} item
 nego_pick_item,Picked {0}
 # {0} bargain type  {1} percent
-nego_bargain,Bargain {0} {1}%
+nego_bargain,{0} {1}%
 
 # ── Items and windows ──
 # next to the partner's cursor: what they are doing. {0} item or window name

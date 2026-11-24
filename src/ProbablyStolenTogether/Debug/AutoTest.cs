@@ -271,7 +271,7 @@ namespace ProbablyStolenTogether.Debugging
         /// <summary>找顾客做生意：买一次（顾客卖东西）、卖一次（顾客买东西）、按一次议价按钮。最多换 10 个顾客。</summary>
         private static IEnumerator Trade()
         {
-            bool bought = false, sold = false, bargained = false;
+            bool bought = false, sold = false, bargained = false, choiceShot = false;
             for (int k = 0; k < 10 && !(bought && sold && bargained); k++)
             {
                 if (PlayerStore.Instance.storeState != PlayerStore.StoreState.OPEN) break;
@@ -289,8 +289,17 @@ namespace ProbablyStolenTogether.Debugging
                 {
                     var d = DialogUIManager.Instance;
                     if (d == null) break;
-                    yield return ClientDo(d.IsChoice() ? "choice" : "advance", "0");
-                    yield return Delay(1.5f);
+                    bool isChoice = d.IsChoice();
+                    yield return ClientDo(isChoice ? "choice" : "advance", "0");
+                    if (isChoice && !choiceShot)
+                    {
+                        // 客机选了对话选项：主机上方的提示（名字用对方颜色）
+                        choiceShot = true;
+                        yield return Delay(0.5f);
+                        yield return Shot("toast_choice");
+                        yield return Delay(1f);
+                    }
+                    else yield return Delay(1.5f);
                 }
                 if (PlayerStore.Instance.currentClientInstance == null) continue;
                 bp = PlayerStore.Instance.currentClientInstance.GetClientBlueprint();
@@ -301,7 +310,9 @@ namespace ProbablyStolenTogether.Debugging
                     bargained = true;
                     var type = NonOwnedBack().Count > 0 ? BargainType.BuyingDiscount : BargainType.Discount;
                     yield return ClientDo("bargain", $"{(int)type},10");
-                    yield return Delay(2f);
+                    yield return Delay(0.5f);
+                    yield return Shot("toast_bargain");
+                    yield return Delay(1.5f);
                     yield return ClientDo("negostate");
                     string mine = NegoState(), theirs = LastReply?.S2 ?? "(客机没回复)";
                     Record($"客机按议价按钮（{type} 10%）后两边议价状态一致", mine == theirs, $"主机 {mine} / 客机 {theirs}");
@@ -312,7 +323,9 @@ namespace ProbablyStolenTogether.Debugging
                         int items0 = NonOwnedBack().Count;
                         NegociationUIManager.Instance.OnBuyAllClick();
                         NegociationUIManager.Instance.OnSellAllClick();
-                        yield return Delay(1f);
+                        yield return Delay(0.3f);
+                        yield return Shot("toast_not_yours");
+                        yield return Delay(0.7f);
                         Record("这一轮归 P2 时主机点交易按钮被拦下", PlayerStore.Instance.playerCash == cash0 && NonOwnedBack().Count == items0, $"金钱 {cash0} → {PlayerStore.Instance.playerCash}");
                     }
                     if (PlayerStore.Instance.currentClientInstance == null) { Log("顾客议价后走了"); continue; }
@@ -340,6 +353,7 @@ namespace ProbablyStolenTogether.Debugging
                     int n = NonOwnedBack().Count;
                     yield return ClientDo("nego", "BuyAll");
                     yield return Wait(() => PlayerStore.Instance.playerCash != cash0 || NonOwnedBack().Count != n, 10f);
+                    yield return Shot("toast_buy");
                     if (PlayerStore.Instance.playerCash < cash0)
                     {
                         bought = true;
@@ -370,6 +384,7 @@ namespace ProbablyStolenTogether.Debugging
                             int cash0 = PlayerStore.Instance.playerCash;
                             yield return ClientDo("nego", "SellAll");
                             yield return Wait(() => PlayerStore.Instance.playerCash != cash0, 10f);
+                            yield return Shot("toast_sell");
                             if (PlayerStore.Instance.playerCash > cash0)
                             {
                                 sold = true;
@@ -391,6 +406,22 @@ namespace ProbablyStolenTogether.Debugging
             }
             if (!bought) Log("这次没测到买东西（没碰到能买的顾客）");
             if (!sold) Log("这次没测到卖东西（没碰到想买库存里东西的顾客）");
+
+            // 主机按一个议价按钮：客机上方的提示（名字用主机的颜色）
+            if (PlayerStore.Instance.storeState == PlayerStore.StoreState.OPEN && PlayerStore.Instance.currentClientInstance == null)
+            {
+                yield return ClientDo("bell");
+                yield return Wait(() => PlayerStore.Instance.currentClientInstance != null, 25f);
+                yield return Delay(3f);
+            }
+            if (PlayerStore.Instance.currentClientInstance != null && StoreFlow.NegotiationOwner == 0)
+            {
+                var t2 = NonOwnedBack().Count > 0 ? BargainType.BuyingDiscount : BargainType.Discount;
+                StoreFlow.TestPressBargain(t2, 10);
+                yield return Delay(0.6f);
+                yield return ClientDo("shot", "toast_host_bargain");
+                Log("主机按了议价按钮（给客机截提示）：" + NegoState());
+            }
         }
 
         private static IEnumerator MidBusinessReconnect()
@@ -751,6 +782,9 @@ namespace ProbablyStolenTogether.Debugging
                 Record("到垃圾场后两边的店铺窗口都藏着", StoreWindowsHidden(out string shown) && LastReply?.S2 == "hidden", $"主机 {shown} / 客机 {LastReply?.S2}");
                 yield return Converge("到达垃圾场后两边一致", 15f);
                 yield return ClientDo("return");
+                yield return Delay(1.2f);
+                yield return Shot("return_vote");
+                Record("客机在外面提议回店，主机的投票窗口在最上层", Votes.DevDialogOnTop(), Votes.DevDialogInfo());
                 yield return Wait(() => !MapOpen() && !(MapUIManager.Instance != null && MapUIManager.Instance.IsOutside), 20f);
                 yield return Delay(4f);
                 yield return Converge("从垃圾场回店后两边一致", 20f);

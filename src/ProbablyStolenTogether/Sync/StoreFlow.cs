@@ -559,7 +559,29 @@ namespace ProbablyStolenTogether.Sync
             if (b == null || BargainButtonMethod == null) return;
             var type = (BargainType)req.A;
             using (CoopWorld.Apply()) BargainButtonMethod.Invoke(b, new object[] { type, req.B });
-            HostAnnounceClick(2, L.T("nego_bargain", type, req.B));
+            HostAnnounceClick(2, L.T("nego_bargain", BargainName(type), req.B));
+        }
+
+        /// <summary>议价方式用游戏自己的名字（和议价面板上的标题一样），不用代码里的英文名。</summary>
+        internal static string BargainName(BargainType type)
+        {
+            string key;
+            switch (type)
+            {
+                case BargainType.Discount: key = "bargain_ui_offer_discount"; break;
+                case BargainType.Markup: key = "bargain_ui_add_markup"; break;
+                case BargainType.BuyingMarkup: key = "bargain_ui_offer_markup"; break;
+                case BargainType.BuyingDiscount: key = "bargain_ui_demand_discount"; break;
+                case BargainType.Blackmail: key = "bargain_ui_blackmail"; break;
+                default: key = "bargain_ui_threathen"; break;
+            }
+            try
+            {
+                string s = LocHelper.GetLocalizedUI(key);
+                if (!string.IsNullOrEmpty(s) && s != key) return s;
+            }
+            catch { }
+            return type.ToString();
         }
 
         // 议价按钮"用过没有"的状态在 BargainUIManager 的私有字段里，客机要照着设置才能和主机一样变灰。

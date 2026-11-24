@@ -211,7 +211,7 @@ nego_switch_offer,换一个报价
 # {0} 物品名
 nego_pick_item,选中 {0}
 # {0} 议价方式  {1} 百分比
-nego_bargain,议价 {0} {1}%
+nego_bargain,{0} {1}%
 
 # ── 物品和窗口 ──
 # 对方光标旁：对方正在干什么。{0} 物品或窗口名字
