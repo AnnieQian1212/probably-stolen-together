@@ -197,7 +197,7 @@ toast_world_failed,载入主机的店失败
 # {0} 谁  {1} 选项
 toast_choice_made,{0} 选了：{1}
 # {0} 谁  {1} 点了什么
-toast_nego_click,{0} {1}
+toast_nego_click,{0}{1}
 # {0} 谁
 toast_nego_owned,这一轮由 {0} 议价
 toast_nego_owned_short,这一轮不归你
@@ -210,8 +210,10 @@ nego_confirm_no,取消
 nego_switch_offer,换一个报价
 # {0} 物品名
 nego_pick_item,选中 {0}
-# {0} 议价方式  {1} 百分比
-nego_bargain,{0}（{1}%）
+# {0} 出售/收购（游戏议价标题里冒号前那段）  {1} 议价方式  {2} 百分比。例如：出售（提供折扣10%）
+nego_bargain,{0}（{1}{2}%）
+# 议价标题里没有冒号时（勒索、威胁）。{0} 议价方式  {1} 百分比
+nego_bargain_plain,{0}（{1}%）
 
 # ── 物品和窗口 ──
 # 对方光标旁：对方正在干什么。{0} 物品或窗口名字

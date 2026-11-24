@@ -559,7 +559,21 @@ namespace ProbablyStolenTogether.Sync
             if (b == null || BargainButtonMethod == null) return;
             var type = (BargainType)req.A;
             using (CoopWorld.Apply()) BargainButtonMethod.Invoke(b, new object[] { type, req.B });
-            HostAnnounceClick(2, L.T("nego_bargain", BargainName(type), req.B));
+            HostAnnounceClick(2, BargainLabel(type, req.B));
+        }
+
+        /// <summary>
+        /// 议价提示里的那一段，例如"出售（提供折扣10%）"（用户 2026-11-23 定的格式）。
+        /// 游戏议价面板的标题是"出售：提供折扣"这种"分类：方式"的写法，按冒号拆开；没有冒号的（勒索、威胁）写成"勒索（20%）"。
+        /// </summary>
+        internal static string BargainLabel(BargainType type, int percent)
+        {
+            string title = BargainName(type);
+            int cut = title.IndexOf('：');
+            if (cut < 0) cut = title.IndexOf(':');
+            if (cut > 0 && cut < title.Length - 1)
+                return L.T("nego_bargain", title.Substring(0, cut).Trim(), title.Substring(cut + 1).Trim(), percent);
+            return L.T("nego_bargain_plain", title, percent);
         }
 
         /// <summary>议价方式用游戏自己的名字（和议价面板上的标题一样），不用代码里的英文名。</summary>

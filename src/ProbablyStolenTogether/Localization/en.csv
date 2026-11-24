@@ -210,8 +210,10 @@ nego_confirm_no,Cancel
 nego_switch_offer,Switch offer
 # {0} item
 nego_pick_item,Picked {0}
-# {0} bargain type  {1} percent
-nego_bargain,{0} ({1}%)
+# {0} sell/buy (the part before the colon in the game's bargain title)  {1} bargain type  {2} percent
+nego_bargain,{0} ({1} {2}%)
+# when the bargain title has no colon (blackmail, threaten). {0} bargain type  {1} percent
+nego_bargain_plain,{0} ({1}%)
 
 # ── Items and windows ──
 # next to the partner's cursor: what they are doing. {0} item or window name

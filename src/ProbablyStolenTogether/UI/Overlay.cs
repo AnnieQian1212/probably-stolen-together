@@ -40,6 +40,9 @@ namespace ProbablyStolenTogether.UI
         /// <summary>在屏幕上方显示几秒提示（不联机时也会显示）。</summary>
         public static void Toast(string text, float seconds = 4f)
         {
+#if COOP_DEV
+            CoopLog.Info("[提示] " + text);
+#endif
             _toastText = text;
             _toastUntil = Time.unscaledTime + seconds;
         }
