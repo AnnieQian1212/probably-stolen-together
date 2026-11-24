@@ -95,7 +95,7 @@
 - [x] 从好友列表"加入游戏"：游戏开着时处理 `GameLobbyJoinRequested_t`、`GameRichPresenceJoinRequested_t`；游戏没开时解析启动参数 `+connect_lobby <id>`
 - [x] 邀请：按 Q1 方案打开 Steam 好友列表 + 房间码 + 复制按钮；自查确认没有调用任何被 `ModSteamGuard` 拦截的接口
 - [x] Steam 回调里不直接关闭会话，统一推迟到下一帧
-- [x] 面板：首页加"房间码加入"；建房时 Steam 在前、IP 在后；主机状态页显示房间码
+- [x] 面板：~~首页加"房间码加入"；主机状态页显示房间码~~ 2026-11-23 删掉（SPEC 第 63 条），只从好友列表加入
 - [x] 新增文字 24 条（zh/en 各 116 条）；`tools/check-localization.ps1` 检查键名和占位符
 - [ ] 实测（见 [TESTING.md](TESTING.md)）
 - [ ] 异地联机（中转）：虚拟机和主机在同一台电脑上测不到，以后再测

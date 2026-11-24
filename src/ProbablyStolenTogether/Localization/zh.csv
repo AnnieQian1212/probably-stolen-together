@@ -20,20 +20,9 @@ btn_close_panel,关闭面板
 # ── 联机面板：首页 ──
 main_header,双人联机
 main_host,创建房间
-main_join_code,房间码加入
-
-# ── 联机面板：房间码加入 ──
-code_header,房间码加入
-label_room_code,房间码
-btn_join_code,加入
-err_bad_code,房间码不对。
 
 # ── 联机面板：Steam 房间（主机看到的）──
-# {0} 房间码
-status_room_code,房间码：{0}
-btn_copy_code,复制房间码
 btn_open_friends,打开好友列表
-toast_code_copied,房间码已复制
 toast_already_in_session,你已经在联机了
 
 # ── 联机面板：状态页 ──

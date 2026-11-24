@@ -88,12 +88,16 @@ namespace ProbablyStolenTogether.Debugging
             // "创建房间"打开的是游戏自己的读档界面：摆 8 秒给人看，能打开、处在选存档状态就算通过；关掉后回到联机面板首页
             UI.CoopPanel.DevShowPickSlot();
             Record("创建房间打开游戏自己的读档界面", LoadGameUI.IsOpen && UI.CoopPanel.PickingSaveForRoom, $"读档界面 {LoadGameUI.IsOpen}，选存档状态 {UI.CoopPanel.PickingSaveForRoom}");
+            string loadTitle = LoadScreenTitle();
+            Record("读档界面标题是\"创建房间\"", loadTitle == L.T("main_host"), loadTitle);
             yield return Delay(2f);
             yield return Shot("save_picker");
             yield return Delay(6f);
             LoadGameUI.Close();
             yield return null;
             Record("关掉读档界面后回到联机面板", !UI.CoopPanel.PickingSaveForRoom && UI.CoopPanel.IsOpen, $"联机面板 {UI.CoopPanel.IsOpen}");
+            yield return Delay(1f);
+            yield return Shot("coop_panel_main");
             UI.CoopPanel.Close();
             Log($"开房间（端口 {Port}）并读档槽位 {Slot}");
             if (!CoopSession.HostIp(Port)) { Record("开房间", false, CoopSession.StatusDetail); yield return Finish(); yield break; }
@@ -874,6 +878,14 @@ namespace ProbablyStolenTogether.Debugging
             Check("trash", e.trashInvWindow);
             shown = list.Count == 0 ? "都藏着" : "露出来的：" + string.Join(", ", list);
             return list.Count == 0;
+        }
+
+        private static readonly System.Reflection.FieldInfo LoadFrameField = HarmonyLib.AccessTools.Field(typeof(LoadGameUI), "frame");
+
+        private static string LoadScreenTitle()
+        {
+            try { return (LoadFrameField?.GetValue(null) as LoadGameFrame)?.headerTitle?.text ?? "(没有标题)"; }
+            catch (Exception e) { return "出错 " + e.Message; }
         }
 
         private static bool BackpackWindowOpen()

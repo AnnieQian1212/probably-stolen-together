@@ -251,6 +251,7 @@
 | 60 | （未提）磁带机、营养果海报、配给站交易界面 | 都同步（反馈第 4、5、11 条）：磁带机的按钮由主机执行再让客机照着按，音量各自调；海报掀开/放下跟着店铺状态走（后面是暗格）；配给站交易界面一方开关另一方跟着，买完把剩下的代币和库存发给客机 | `MachineCassettePlayer.On*ButtonPressed`、`StorePoster.OnClick`、`CommissaryUIManager.OpenUI/CloseUI`、`CommissaryData.BuyItem` |
 | 61 | 客机掉线：等待窗口带 60 秒倒计时和"不等了"按钮 | 窗口只写"xxx 掉线了"和"等待重连"，没有倒计时和按钮，关掉窗口就继续单人玩（反馈第 15 条） | `DisconnectFlow` |
 | 62 | 选背包：主机用游戏的窗口，客机弹出一个文字列表 | 两边都用游戏原版的选背包窗口，位置也和单人一样（用户 2026-11-23："选背包界面很奇怪，还是按照原版来"）。客机点了选项不在本地执行，改成发请求给主机，谁先选算谁的；主机打开地图后客机的窗口才关。窗口开着时左上角的联机信息先隐藏，免得挡住窗口标题 | `StoreResponse.ShowAfterhourResponse`、`EmporiumEntry.FindChoiceAction` |
+| 63 | 房间码加入（第 21 条的降级方案） | 删掉（用户 2026-11-23）。只从 Steam 好友列表"加入游戏"；主机状态页只留"打开好友列表"。从"创建房间"打开的读档界面标题改成"创建房间"，平常从主菜单打开的还是"载入游戏" | `UI/CoopPanel.cs`、`LoadGameUI.Open` |
 | 38 | 关店：任何一方都可以点，先到先得（第 24 条补充） | 两人都同意才关店（用户 2026-11-22 确认） | `StoreShutterButton.EndAndClose` → `PlayerStore.EndDay` |
 | 39 | 出门：选背包和目的地合成一次提议 | 拆成三步：出门投票 → 选背包（先选定的算）→ 目的地投票（用户 2026-11-22 确认） | `StoreDoor.Clicked`、`StoreResponse.ShowAfterhourResponse`、`MapUIManager.Travel` |
 | 37 | 按 F8 手动导出状态 | F8 和它的画面提示只在开发版里有，正式版不编译进去；自动导出在正式版里只写文件不显示（用户 2026-11-22 要求） | `COOP_DEV` 编译符号（Debug 配置定义） |

@@ -20,20 +20,9 @@ btn_close_panel,Close panel
 # ── Co-op panel: home ──
 main_header,Two-player co-op
 main_host,Host a game
-main_join_code,Join with room code
-
-# ── Co-op panel: join with room code ──
-code_header,Join with room code
-label_room_code,Room code
-btn_join_code,Join
-err_bad_code,That room code doesn't look right.
 
 # ── Co-op panel: Steam room (host) ──
-# {0} room code
-status_room_code,Room code: {0}
-btn_copy_code,Copy room code
 btn_open_friends,Open friends list
-toast_code_copied,Room code copied
 toast_already_in_session,You're already in a co-op game
 
 # ── Co-op panel: status ──

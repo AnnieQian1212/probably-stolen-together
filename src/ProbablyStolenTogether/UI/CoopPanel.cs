@@ -15,7 +15,7 @@ namespace ProbablyStolenTogether.UI
     /// </summary>
     internal static class CoopPanel
     {
-        private enum Page { Main, JoinCode, Status }
+        private enum Page { Main, Status }
 
         private const string WindowId = "probably_stolen_together:coop";
         private const float ButtonWidth = 260f;
@@ -23,7 +23,6 @@ namespace ProbablyStolenTogether.UI
         private static CustomUIWindow _window;
         private static Page _page = Page.Main;
         private static bool _rebuilding;
-        private static string _codeText = "";
         private static string _statusError;
         private static SessionState _builtState;
         private static string _builtRoomCode = "";
@@ -83,6 +82,17 @@ namespace ProbablyStolenTogether.UI
             return true;
         }
 
+        /// <summary>
+        /// 读档界面打开时设标题：从"创建房间"打开的就叫"创建房间"（用户 2026-11-23），平常从主菜单打开的还是游戏原来的"载入游戏"。
+        /// 游戏会复用同一个窗口，所以每次打开都要设一遍。
+        /// </summary>
+        internal static void ApplyLoadScreenTitle(LoadGameFrame frame)
+        {
+            if (frame == null || frame.headerTitle == null) return;
+            try { frame.headerTitle.text = PickingSaveForRoom ? L.T("main_host") : LocHelper.GetLocalizedMainMenu("load_game"); }
+            catch (Exception e) { CoopLog.Warn("设读档界面标题出错: " + e.Message); }
+        }
+
         /// <summary>读档界面关掉了：没选存档就回到联机面板首页。</summary>
         internal static void OnGameLoadScreenClosed()
         {
@@ -137,7 +147,6 @@ namespace ProbablyStolenTogether.UI
             switch (page)
             {
                 case Page.Main: BuildMain(b); break;
-                case Page.JoinCode: BuildJoinCode(b); break;
                 case Page.Status: BuildStatus(b); break;
             }
             _window = b.Show();
@@ -196,21 +205,8 @@ namespace ProbablyStolenTogether.UI
             b.AddSpace(10f);
             b.BeginColumn(8f, TextAnchor.UpperCenter);
             Button(b, L.T("main_host"), OpenGameLoadScreen, inMenu && SteamLobby.SteamReady);
-            Button(b, L.T("main_join_code"), () => Show(Page.JoinCode), inMenu);
             b.End();
             BottomRow(b, (L.T("btn_close"), Close));
-        }
-
-        private static void BuildJoinCode(CustomUIBuilder b)
-        {
-            Header(b, L.T("code_header"));
-            LabeledInput(b, L.T("label_room_code"), _codeText, v => _codeText = v, 260f);
-            b.AddSpace(8f);
-            b.BeginRow(0f, TextAnchor.MiddleCenter);
-            Button(b, L.T("btn_join_code"), JoinCode, enabled: SteamLobby.SteamReady);
-            b.End();
-            if (!SteamLobby.SteamReady) b.AddWarning(L.T("sess_steam_unavailable"));
-            BottomRow(b, (L.T("btn_back"), () => Show(Page.Main)));
         }
 
         private static void BuildStatus(CustomUIBuilder b)
@@ -222,13 +218,11 @@ namespace ProbablyStolenTogether.UI
             b.AddLabel(_shownStatus, "status");
             if (!string.IsNullOrEmpty(_statusError)) b.AddWarning(_statusError);
 
-            // Steam 房间：房间码 + 邀请（邀请接口会被游戏拦截，所以是打开好友列表让对方"加入游戏"）
+            // Steam 房间建好后：打开好友列表让对方"加入游戏"（邀请接口会被游戏拦截）。房间码加入已删掉（用户 2026-11-23）
             if (CoopSession.IsHost && CoopSession.IsSteam && !string.IsNullOrEmpty(CoopSession.RoomCode))
             {
                 b.AddSpace(8f);
-                b.AddHeader(L.T("status_room_code", CoopSession.RoomCode));
                 b.BeginRow(12f, TextAnchor.MiddleCenter);
-                Button(b, L.T("btn_copy_code"), CopyRoomCode);
                 Button(b, L.T("btn_open_friends"), OpenFriendsList);
                 b.End();
             }
@@ -332,25 +326,6 @@ namespace ProbablyStolenTogether.UI
             Show(Page.Status);
         }
 
-        private static void JoinCode()
-        {
-            _statusError = null;
-            if (!SteamLobby.TryDecodeRoomCode(_codeText, out var lobby))
-            {
-                _statusError = L.T("err_bad_code");
-                Show(Page.Status);
-                return;
-            }
-            CoopSession.JoinSteam(lobby);
-            Show(Page.Status);
-        }
-
-        private static void CopyRoomCode()
-        {
-            GUIUtility.systemCopyBuffer = CoopSession.RoomCode;
-            Overlay.Toast(L.T("toast_code_copied"), 2.5f);
-        }
-
         private static void OpenFriendsList()
         {
             try { SteamFriends.ActivateGameOverlay("friends"); }
@@ -406,6 +381,15 @@ namespace ProbablyStolenTogether.UI
     internal static class HostPick_LoadSlot
     {
         private static bool Prefix(int slotId, string file) => !CoopPanel.OnGameLoadPicked(slotId, file);
+    }
+
+    [HarmonyLib.HarmonyPatch(typeof(LoadGameUI), nameof(LoadGameUI.Open))]
+    internal static class HostPick_Title
+    {
+        // 读档界面的框架对象是私有静态字段，名字写死（游戏的扫描器要求反射目标能静态确定）
+        private static readonly System.Reflection.FieldInfo FrameField = HarmonyLib.AccessTools.Field(typeof(LoadGameUI), "frame");
+
+        private static void Postfix() => CoopPanel.ApplyLoadScreenTitle(FrameField?.GetValue(null) as LoadGameFrame);
     }
 
     [HarmonyLib.HarmonyPatch(typeof(LoadGameUI), "OnWindowClosed")]
