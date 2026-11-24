@@ -29,7 +29,7 @@
 
 ## 游戏内
 
-- 主菜单"联机"按钮：创建房间（好友从 Steam 好友列表"加入游戏"）
+- 主菜单"联机"按钮：直接打开选存档界面创建房间（好友从 Steam 好友列表"加入游戏"）
 - F6：隐藏/显示左上角的联机信息
 - F8（仅开发版）：导出当前状态到 `LocalLow\Questing Goose Studio\Probably Stolen\ModData\probably_stolen_together\dumps\`
 - 日志：同一目录下的 `Player.log`，搜索 `[Coop]`

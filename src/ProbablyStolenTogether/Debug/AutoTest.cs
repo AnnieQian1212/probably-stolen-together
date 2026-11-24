@@ -85,9 +85,10 @@ namespace ProbablyStolenTogether.Debugging
         {
             yield return Wait(() => MainMenuUIController.Instance != null, 60f);
             yield return Delay(3f);
-            // "创建房间"打开的是游戏自己的读档界面：摆 8 秒给人看，能打开、处在选存档状态就算通过；关掉后回到联机面板首页
-            UI.CoopPanel.DevShowPickSlot();
-            Record("创建房间打开游戏自己的读档界面", LoadGameUI.IsOpen && UI.CoopPanel.PickingSaveForRoom, $"读档界面 {LoadGameUI.IsOpen}，选存档状态 {UI.CoopPanel.PickingSaveForRoom}");
+            // 主菜单"联机"按钮直接打开游戏自己的读档界面（没有中间那一页）：摆 8 秒给人看；关掉后回到主菜单
+            UI.CoopPanel.Open();
+            Record("联机按钮直接打开游戏自己的读档界面", LoadGameUI.IsOpen && UI.CoopPanel.PickingSaveForRoom && !UI.CoopPanel.IsOpen,
+                $"读档界面 {LoadGameUI.IsOpen}，选存档状态 {UI.CoopPanel.PickingSaveForRoom}，联机面板 {UI.CoopPanel.IsOpen}");
             string loadTitle = LoadScreenTitle();
             Record("读档界面标题是\"创建房间\"", loadTitle == L.T("main_host"), loadTitle);
             yield return Delay(2f);
@@ -95,10 +96,9 @@ namespace ProbablyStolenTogether.Debugging
             yield return Delay(6f);
             LoadGameUI.Close();
             yield return null;
-            Record("关掉读档界面后回到联机面板", !UI.CoopPanel.PickingSaveForRoom && UI.CoopPanel.IsOpen, $"联机面板 {UI.CoopPanel.IsOpen}");
             yield return Delay(1f);
-            yield return Shot("coop_panel_main");
-            UI.CoopPanel.Close();
+            Record("关掉读档界面后直接回到主菜单", !UI.CoopPanel.PickingSaveForRoom && !UI.CoopPanel.IsOpen && !LoadGameUI.IsOpen, $"联机面板 {UI.CoopPanel.IsOpen}，读档界面 {LoadGameUI.IsOpen}");
+            yield return Shot("back_to_menu");
             Log($"开房间（端口 {Port}）并读档槽位 {Slot}");
             if (!CoopSession.HostIp(Port)) { Record("开房间", false, CoopSession.StatusDetail); yield return Finish(); yield break; }
             NewGameData.Instance.saveSlot = Slot;

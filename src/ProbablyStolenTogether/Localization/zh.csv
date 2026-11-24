@@ -14,11 +14,9 @@ menu_button,联机
 # ── 联机面板：通用 ──
 panel_title,联机
 btn_close,关闭
-btn_back,返回
 btn_close_panel,关闭面板
 
-# ── 联机面板：首页 ──
-main_header,双人联机
+# ── 主菜单"联机"打开的读档界面标题 ──
 main_host,创建房间
 
 # ── 联机面板：Steam 房间（主机看到的）──

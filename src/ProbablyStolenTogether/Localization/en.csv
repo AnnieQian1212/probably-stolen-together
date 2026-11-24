@@ -14,11 +14,9 @@ menu_button,Co-op
 # ── Co-op panel: common ──
 panel_title,Co-op
 btn_close,Close
-btn_back,Back
 btn_close_panel,Close panel
 
-# ── Co-op panel: home ──
-main_header,Two-player co-op
+# ── Title of the load screen opened by the main menu "Co-op" button ──
 main_host,Host a game
 
 # ── Co-op panel: Steam room (host) ──

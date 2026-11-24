@@ -15,13 +15,10 @@ namespace ProbablyStolenTogether.UI
     /// </summary>
     internal static class CoopPanel
     {
-        private enum Page { Main, Status }
-
         private const string WindowId = "probably_stolen_together:coop";
         private const float ButtonWidth = 260f;
 
         private static CustomUIWindow _window;
-        private static Page _page = Page.Main;
         private static bool _rebuilding;
         private static string _statusError;
         private static SessionState _builtState;
@@ -30,11 +27,23 @@ namespace ProbablyStolenTogether.UI
 
         public static bool IsOpen => _window != null && _window.IsAlive;
 
+        /// <summary>
+        /// 主菜单"联机"按钮。已经在联机（或刚失败、被拒）就显示状态页；
+        /// 否则直接打开游戏的读档界面创建房间，不再有中间那一页（用户 2026-11-23）。
+        /// </summary>
         public static void Open()
         {
             _statusError = null;
             bool showStatus = CoopSession.IsActive || CoopSession.State == SessionState.Rejected || CoopSession.State == SessionState.Failed;
-            Show(showStatus ? Page.Status : Page.Main);
+            if (showStatus) { ShowStatus(); return; }
+            if (SceneManager.GetActiveScene().name != "EmporiumMenu") return;
+            if (!SteamLobby.SteamReady)
+            {
+                _statusError = L.T("sess_steam_unavailable");
+                ShowStatus();
+                return;
+            }
+            OpenGameLoadScreen();
         }
 
         public static void Close()
@@ -42,11 +51,6 @@ namespace ProbablyStolenTogether.UI
             if (IsOpen) _window.Close();
             _window = null;
         }
-
-#if COOP_DEV
-        /// <summary>自动测试用：打开"创建房间"时的选存档界面（开窗口测试时给人看格式）。</summary>
-        internal static void DevShowPickSlot() => OpenGameLoadScreen();
-#endif
 
         // ───────────── 创建房间：借用游戏自己的读档界面选存档 ─────────────
 
@@ -68,7 +72,7 @@ namespace ProbablyStolenTogether.UI
             if (!LoadGameUI.IsOpen)
             {
                 PickingSaveForRoom = false;
-                Show(Page.Main);
+                CoopLog.Warn("读档界面没打开");
             }
         }
 
@@ -93,12 +97,11 @@ namespace ProbablyStolenTogether.UI
             catch (Exception e) { CoopLog.Warn("设读档界面标题出错: " + e.Message); }
         }
 
-        /// <summary>读档界面关掉了：没选存档就回到联机面板首页。</summary>
+        /// <summary>读档界面关掉了，没选存档：直接回到主菜单。</summary>
         internal static void OnGameLoadScreenClosed()
         {
             if (!PickingSaveForRoom) return;
             PickingSaveForRoom = false;
-            if (!CoopSession.IsActive) Show(Page.Main);
         }
 
         /// <summary>每帧：状态页上的文字跟着会话状态刷新，状态类型变了就整页重建。</summary>
@@ -109,11 +112,10 @@ namespace ProbablyStolenTogether.UI
                 _window = null;
                 return;
             }
-            if (_page != Page.Status) return;
             // 状态类型变了，或者 Steam 房间刚建好（房间码出来了），都整页重建
             if (CoopSession.State != _builtState || CoopSession.RoomCode != _builtRoomCode)
             {
-                Show(Page.Status);
+                ShowStatus();
                 return;
             }
             string status = StatusText();
@@ -124,7 +126,7 @@ namespace ProbablyStolenTogether.UI
 
         // ───────────── 建窗口 ─────────────
 
-        private static void Show(Page page)
+        private static void ShowStatus()
         {
             var ui = CustomUIManager.Instance;
             if (ui == null)
@@ -132,7 +134,6 @@ namespace ProbablyStolenTogether.UI
                 CoopLog.Error("场景里没有 CustomUIManager，无法打开联机面板");
                 return;
             }
-            _page = page;
             bool inStore = StoreUIManager.Instance != null;
             _rebuilding = true;
             CustomUIBuilder b;
@@ -144,11 +145,7 @@ namespace ProbablyStolenTogether.UI
             }
             finally { _rebuilding = false; }
 
-            switch (page)
-            {
-                case Page.Main: BuildMain(b); break;
-                case Page.Status: BuildStatus(b); break;
-            }
+            BuildStatus(b);
             _window = b.Show();
         }
 
@@ -185,29 +182,7 @@ namespace ProbablyStolenTogether.UI
             b.End();
         }
 
-        private static void LabeledInput(CustomUIBuilder b, string label, string value, Action<string> set, float width)
-        {
-            b.BeginRow(8f, TextAnchor.MiddleLeft);
-            b.AddLabel(label);
-            b.Last.SetFixedWidth(140f);
-            b.AddInput("", value, set, null, set);
-            b.Last.SetFixedWidth(width);
-            b.End();
-        }
-
         // ───────────── 各页 ─────────────
-
-        private static void BuildMain(CustomUIBuilder b)
-        {
-            bool inMenu = SceneManager.GetActiveScene().name == "EmporiumMenu";
-            Header(b, L.T("main_header"));
-            if (!SteamLobby.SteamReady) b.AddWarning(L.T("sess_steam_unavailable"));
-            b.AddSpace(10f);
-            b.BeginColumn(8f, TextAnchor.UpperCenter);
-            Button(b, L.T("main_host"), OpenGameLoadScreen, inMenu && SteamLobby.SteamReady);
-            b.End();
-            BottomRow(b, (L.T("btn_close"), Close));
-        }
 
         private static void BuildStatus(CustomUIBuilder b)
         {
@@ -243,9 +218,7 @@ namespace ProbablyStolenTogether.UI
                     (CoopSession.IsHost ? L.T("btn_close_room") : L.T("btn_disconnect"), () => CoopSession.Leave("user")),
                     (L.T("btn_close_panel"), Close));
             else
-                BottomRow(b,
-                    (L.T("btn_back"), () => { CoopSession.ClearStatus(); Show(Page.Main); }),
-                    (L.T("btn_close_panel"), Close));
+                BottomRow(b, (L.T("btn_close"), Close));
         }
 
         /// <summary>被拒绝时的细节（拒绝原因本身在上面的状态行里）。</summary>
@@ -323,7 +296,7 @@ namespace ProbablyStolenTogether.UI
             {
                 if (LoadSlot(slot, file)) Close();
             });
-            Show(Page.Status);
+            ShowStatus();
         }
 
         private static void OpenFriendsList()
@@ -372,7 +345,7 @@ namespace ProbablyStolenTogether.UI
             }
             // 官方 mod 不能自己开浏览器（带计算参数的 OpenURL 会被扫描器标记），叠加层不可用时只显示链接
             _statusError = L.T("err_overlay", url);
-            Show(Page.Status);
+            ShowStatus();
         }
     }
 
