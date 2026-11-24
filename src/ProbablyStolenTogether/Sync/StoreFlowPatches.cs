@@ -242,13 +242,16 @@ namespace ProbablyStolenTogether.Sync
         public static bool Before(StoreFlow.NegotiationButton button, int arg = 0)
         {
             LastAllowed = false;
+            // 在平板列表里点一行（选中物品）不算开始议价：拖东西时松手在列表上也会点到一行，
+            // 以前这样就把这一轮归给了拖东西的人（用户 2026-11-23："客机拖了东西，就必须客机议价，这很奇怪"）
+            bool claims = StoreFlow.ClaimsNegotiation(button);
             if (Gate.Client())
             {
-                if (!StoreFlow.CheckNegotiationOwner(2)) return false;
+                if (claims && !StoreFlow.CheckNegotiationOwner(2)) return false;
                 CoopWorld.SendRequest(RequestKind.Negotiation, a: (int)button, b: arg);
                 return false;
             }
-            if (Gate.Host()) return LastAllowed = StoreFlow.CheckNegotiationOwner(1);
+            if (Gate.Host()) return LastAllowed = !claims || StoreFlow.CheckNegotiationOwner(1);
             return LastAllowed = true;
         }
 
@@ -402,20 +405,17 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(EndOfDayUIManager), nameof(EndOfDayUIManager.OnEndDayButtonClick))]
     internal static class Day_EndDayButton
     {
-        private static bool _clientReady;
-
+        // 选好服务后点"结束这一天"：发起投票，对方同意后才换日（用户 2026-11-23：选完之后也要同意界面）
         private static bool Prefix()
         {
             if (Gate.Client())
             {
-                _clientReady = !StoreFlow.ReadyP2;
-                CoopWorld.SendRequest(RequestKind.EndOfDayReady, a: _clientReady ? 1 : 0);
-                UI.Overlay.Toast(_clientReady ? L.T("toast_you_ready") : L.T("toast_you_not_ready"), 2.5f);
+                CoopWorld.SendRequest(RequestKind.EndOfDayReady, a: 1);
                 return false;
             }
             if (Gate.Host())
             {
-                StoreFlow.HostReady(1, !StoreFlow.ReadyP1);
+                StoreFlow.HostProposeEndDay(1);
                 return false;
             }
             return true;

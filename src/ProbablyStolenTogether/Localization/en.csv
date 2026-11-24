@@ -41,7 +41,6 @@ reject_you_line,You: {0}
 mod_version_line,v{0} (protocol {1})
 # {0} mod name  {1} version
 diff_missing,You are missing: {0} v{1}
-diff_extra,Host doesn't have: {0} v{1}
 # {0} mod name  {1} host version  {2} your version
 diff_version,"Version differs: {0} (host v{1}, you v{2})"
 diff_from_workshop," (Workshop)"
@@ -150,6 +149,9 @@ vote_close_shop,{0} wants to close the shop
 vote_go_outside,{0} wants to go out
 vote_return,{0} wants to go back to the shop
 vote_sleep,{0} wants to sleep
+vote_end_day,{0} wants to end the day
+# {0} chosen services  {1} total
+vote_end_day_services,Services: {0} ({1} total)
 # {0} number of queued customers
 vote_close_queue,{0} customers are still waiting outside
 # {0} who  {1} place
@@ -171,14 +173,15 @@ act_shotgun_raise,Raised the shotgun
 act_shotgun_fire,Fired
 
 # ── End of day ──
-toast_you_ready,You're ready
-toast_you_not_ready,Not ready
-# {0} partner name
-toast_waiting_ready,Waiting for {0} to be ready
-toast_night_running,The host is wrapping up the day…
+# {0} host's name
+toast_services_changed,Services changed. Press End day again
+# {0} host's name
+toast_night_running,{0} is wrapping up the day…
 toast_new_day_sync,"New day, syncing…"
-toast_receiving_world,Receiving the host's shop…
-toast_world_failed,Couldn't load the host's shop
+# {0} host's name
+toast_receiving_world,Receiving {0}'s shop…
+# {0} host's name
+toast_world_failed,Couldn't load {0}'s shop
 
 # ── Dialogue and deals ──
 # {0} who  {1} choice
@@ -218,7 +221,8 @@ panel_inspection,Inspection
 # {0} partner name
 wait_header,{0} disconnected
 wait_reconnecting,Waiting to reconnect
-toast_host_left_menu,The host left. Returning to the main menu…
+# {0} host's name
+toast_host_left_menu,{0} left. Returning to the main menu…
 toast_join_from_menu,Go back to the main menu to join.
 toast_host_only,Only the host can do this for now.
 # {0} partner name

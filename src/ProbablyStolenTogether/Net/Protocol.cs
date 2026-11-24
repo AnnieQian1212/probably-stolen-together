@@ -48,6 +48,9 @@ namespace ProbablyStolenTogether.Net
                 case MsgType.Appraised: return new AppraisedMsg();
                 case MsgType.Checksum: return new ChecksumMsg();
                 case MsgType.HostWait: return new HostWaitMsg();
+                case MsgType.WindowMove: return new WindowMoveMsg();
+                case MsgType.PhoneLine: return new PhoneLineMsg();
+                case MsgType.SecRecord: return new SecRecordMsg();
                 default: return null;
             }
         }
@@ -78,6 +81,7 @@ namespace ProbablyStolenTogether.Net
         InvState = 41,       // 主机 → 客机：某个格子里有哪些物品、各在哪
         ItemData = 42,       // 主机 → 客机：一件物品的完整数据（新物品或内部状态变了）
         ItemRequest = 43,    // 客机 → 主机：缺这些物品的数据
+        SecRecord = 44,      // 主机 → 客机：治安档案的内容（PlayerStore.secData）
 
         // 操作
         Request = 50,        // 客机 → 主机：操作请求（见 RequestKind）
@@ -89,6 +93,7 @@ namespace ProbablyStolenTogether.Net
         Customer = 60,       // 主机 → 客机：当前顾客（进店/离店）
         DialogueLine = 61,   // 主机 → 客机：一句对话和它的选项
         DialogueControl = 62,// 主机 → 客机：推进对话（打完字、显示选项、结束）
+        PhoneLine = 63,      // 主机 → 客机：电话里的一句对话和它的选项
 
         // 投票和一天的流程
         Vote = 70,           // 双向：发起投票
@@ -99,6 +104,7 @@ namespace ProbablyStolenTogether.Net
         // 窗口和鉴定
         WindowMark = 80,     // 双向：打开/关闭了哪件物品的窗口
         Appraised = 81,      // 双向：谁鉴定过哪件物品
+        WindowMove = 82,     // 双向：把哪件物品的窗口拖到了哪里
 
         // 调试和断线
         Checksum = 90,       // 双向：关键状态校验值
@@ -488,16 +494,70 @@ namespace ProbablyStolenTogether.Net
         }
     }
 
-    /// <summary>一件物品（含它里面装的东西）：游戏的 EncodeItem JSON + 它的 ItemFeature 列表（ES3 序列化）。</summary>
+    /// <summary>
+    /// 一件物品：游戏的 EncodeItem JSON + 它的 ItemFeature 列表（ES3 序列化）。
+    /// 完整的（新物品、客机要的）含它里面装的所有东西；StateOnly 的只有物品本身（客机已经有这件物品，只是它自己的数量、标签、特征变了），
+    /// 免得一个装满东西的箱子或机器每次自己的状态一变就把里面的东西全发一遍（几 MB，会把通道堵住）。
+    /// JSON 超过 4KB 时 gzip 压缩。
+    /// </summary>
     public sealed class ItemDataMsg : IMessage
     {
         public MsgType Type => MsgType.ItemData;
         public int UniqueId;
         public string Json = "";
         public byte[] Features = new byte[0];
+        public bool StateOnly;
+        public int InvCount;          // StateOnly：主机上这件物品窗口里有几个格子（客机对不上就要完整的）
 
-        public void Write(NetWriter w) { w.Put(UniqueId); w.PutBytes(System.Text.Encoding.UTF8.GetBytes(Json ?? ""), 0, System.Text.Encoding.UTF8.GetByteCount(Json ?? "")); w.PutBytes(Features, 0, Features.Length); }
-        public void Read(NetReader r) { UniqueId = r.GetInt(); Json = System.Text.Encoding.UTF8.GetString(r.GetBytes()); Features = r.GetBytes(); }
+        private const int CompressAbove = 4096;
+
+        public void Write(NetWriter w)
+        {
+            byte[] json = System.Text.Encoding.UTF8.GetBytes(Json ?? "");
+            bool gz = json.Length > CompressAbove;
+            if (gz) json = Gz.Pack(json);
+            w.Put(UniqueId);
+            w.Put((byte)((StateOnly ? 1 : 0) | (gz ? 2 : 0)));
+            w.Put(InvCount);
+            w.PutBytes(json, 0, json.Length);
+            w.PutBytes(Features, 0, Features.Length);
+        }
+
+        public void Read(NetReader r)
+        {
+            UniqueId = r.GetInt();
+            byte flags = r.GetByte();
+            StateOnly = (flags & 1) != 0;
+            InvCount = r.GetInt();
+            byte[] json = r.GetBytes();
+            if ((flags & 2) != 0) json = Gz.Unpack(json);
+            Json = System.Text.Encoding.UTF8.GetString(json);
+            Features = r.GetBytes();
+        }
+    }
+
+    /// <summary>gzip 压缩 / 解压（只在内存里）。</summary>
+    public static class Gz
+    {
+        public static byte[] Pack(byte[] data)
+        {
+            using (var ms = new System.IO.MemoryStream())
+            {
+                using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Fastest, true)) gz.Write(data, 0, data.Length);
+                return ms.ToArray();
+            }
+        }
+
+        public static byte[] Unpack(byte[] data)
+        {
+            using (var input = new System.IO.MemoryStream(data))
+            using (var gz = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress))
+            using (var output = new System.IO.MemoryStream())
+            {
+                gz.CopyTo(output);
+                return output.ToArray();
+            }
+        }
     }
 
     public sealed class ItemRequestMsg : IMessage
@@ -544,6 +604,10 @@ namespace ProbablyStolenTogether.Net
         Feature = 50,        // A=物品 id, B=FeatureOp, C=特征序号
         MachineWidget = 52,  // 机器窗口里的控件：A=机器 id, B=控件序号, C=MachineSync.WidgetOp, D=值×10000（单选：1 开 / 0 关）, E=范围滑块的上限×10000
         ItemToggle = 53,     // 物品开关（机器电源等）：A=物品 id
+        PhoneCall = 54,      // 客机的电话接通了：S=号码（主机替客机打）
+        PhoneAdvance = 55,   // 电话对话推进
+        PhoneChoice = 56,    // 电话对话选项：A=序号
+        PhoneHang = 57,      // 客机挂断电话
         UseOnItem = 51,      // 把一个物品用在另一个物品上（刀杀/宰老鼠、手术工具掏鱼子、螺丝刀、焊枪等）：A=拿着的物品 id, B=目标物品 id
     }
 
@@ -580,8 +644,9 @@ namespace ProbablyStolenTogether.Net
         Shooting = 8,        // A=ShootOp：举枪、放下、开枪、枪战结束的黑屏
         SecGuard = 9,        // A=第几个安全官（1/2）, B=1 进店 / 2 离开, S=形象
         Cassette = 10,       // 主机按了磁带机按钮，客机照着按：A=CassetteOp
-        SharedPanel = 11,    // 两人共用的界面开关：A=哪个界面（1=配给站交易）, B=1 打开 / 0 关上
+        SharedPanel = 11,    // 两人共用的界面开关：A=哪个界面（1=配给站交易, 2=治安档案）, B=1 打开 / 0 关上
         CommissaryState = 12,// 配给站买完东西：A=剩下的代币, B=这件商品剩下的库存, S=商品 id
+        Phone = 13,          // 电话：A=PhoneSync.PhoneOp（接通 S=号码 / 打完字 / 收起选项 / 挂断）
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
     }
@@ -686,6 +751,30 @@ namespace ProbablyStolenTogether.Net
 
     public enum ShootOp { Enter = 1, Exit = 2, Shot = 3, ShootoutLeave = 4 }
 
+    /// <summary>电话里的一句对话（和 DialogueLineMsg 一样的内容，单独的类型，客机显示在电话界面里）。</summary>
+    public sealed class PhoneLineMsg : IMessage
+    {
+        public MsgType Type => MsgType.PhoneLine;
+        public int LineId;
+        public string Title = "";
+        public string Text = "";
+        public List<string> Choices = new List<string>();
+
+        public void Write(NetWriter w)
+        {
+            w.Put(LineId); w.Put(Title ?? ""); w.Put(Text ?? "");
+            w.Put((ushort)Choices.Count);
+            foreach (var c in Choices) w.Put(c ?? "");
+        }
+
+        public void Read(NetReader r)
+        {
+            LineId = r.GetInt(); Title = r.GetString(); Text = r.GetString();
+            int n = r.GetUShort(); Choices = new List<string>(n);
+            for (int i = 0; i < n; i++) Choices.Add(r.GetString());
+        }
+    }
+
     public sealed class DialogueLineMsg : IMessage
     {
         public MsgType Type => MsgType.DialogueLine;
@@ -724,7 +813,7 @@ namespace ProbablyStolenTogether.Net
 
     // ───────────── 投票和一天的流程 ─────────────
 
-    public enum VoteKind : byte { CloseShop = 1, GoOutside = 2, Travel = 3, ReturnToStore = 4, OpenShop = 5, Sleep = 6 }
+    public enum VoteKind : byte { CloseShop = 1, GoOutside = 2, Travel = 3, ReturnToStore = 4, OpenShop = 5, Sleep = 6, EndDay = 7 }
 
     public sealed class VoteMsg : IMessage
     {
@@ -806,6 +895,47 @@ namespace ProbablyStolenTogether.Net
         public string Label = "";
         public void Write(NetWriter w) { w.Put(ItemId); w.Put(Open); w.Put(Label ?? ""); }
         public void Read(NetReader r) { ItemId = r.GetInt(); Open = r.GetBool(); Label = r.GetString(); }
+    }
+
+    /// <summary>窗口拖到的位置（游戏区域左上角为原点、界面单位，两边分辨率不同也对得上）。</summary>
+    public sealed class WindowMoveMsg : IMessage
+    {
+        public MsgType Type => MsgType.WindowMove;
+        public int ItemId;
+        public bool Examine;    // 检查窗口（不是内容窗口）
+        public float X, Y;
+        public void Write(NetWriter w) { w.Put(ItemId); w.Put(Examine); w.Put(X); w.Put(Y); }
+        public void Read(NetReader r) { ItemId = r.GetInt(); Examine = r.GetBool(); X = r.GetFloat(); Y = r.GetFloat(); }
+    }
+
+    /// <summary>治安档案（SecData 里存档的字段）。发数据不发文字，两边各自用自己的语言显示。</summary>
+    public sealed class SecRecordMsg : IMessage
+    {
+        public MsgType Type => MsgType.SecRecord;
+        public List<string> CrimeTypes = new List<string>();
+        public List<int> CrimeAmount = new List<int>();
+        public List<int> CrimeAmountTotal = new List<int>();
+        public int EvidenceLevel, RecommendedAction, State;
+        public string CaseOfficer = "None", Note = "";
+        public int[] Trackers = new int[9];
+
+        public void Write(NetWriter w)
+        {
+            w.Put((ushort)CrimeTypes.Count); foreach (var s in CrimeTypes) w.Put(s ?? "");
+            w.Put((ushort)CrimeAmount.Count); foreach (int v in CrimeAmount) w.Put(v);
+            w.Put((ushort)CrimeAmountTotal.Count); foreach (int v in CrimeAmountTotal) w.Put(v);
+            w.Put(EvidenceLevel); w.Put(RecommendedAction); w.Put(State); w.Put(CaseOfficer ?? ""); w.Put(Note ?? "");
+            w.Put((byte)Trackers.Length); foreach (int v in Trackers) w.Put(v);
+        }
+
+        public void Read(NetReader r)
+        {
+            int n = r.GetUShort(); CrimeTypes = new List<string>(n); for (int i = 0; i < n; i++) CrimeTypes.Add(r.GetString());
+            n = r.GetUShort(); CrimeAmount = new List<int>(n); for (int i = 0; i < n; i++) CrimeAmount.Add(r.GetInt());
+            n = r.GetUShort(); CrimeAmountTotal = new List<int>(n); for (int i = 0; i < n; i++) CrimeAmountTotal.Add(r.GetInt());
+            EvidenceLevel = r.GetInt(); RecommendedAction = r.GetInt(); State = r.GetInt(); CaseOfficer = r.GetString(); Note = r.GetString();
+            n = r.GetByte(); Trackers = new int[n]; for (int i = 0; i < n; i++) Trackers[i] = r.GetInt();
+        }
     }
 
     public sealed class AppraisedMsg : IMessage

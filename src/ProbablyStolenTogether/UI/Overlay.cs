@@ -60,6 +60,9 @@ namespace ProbablyStolenTogether.UI
             return $"<color=#{Hex(c)}>{Escape(name)}</color>";
         }
 
+        /// <summary>任意名字加颜色（对方已经断开、CoopSession.Remote 没了的时候用）。</summary>
+        public static string Colored(string name, Color c) => $"<color=#{Hex(c)}>{Escape(string.IsNullOrEmpty(name) ? "?" : name)}</color>";
+
         /// <summary>对方（另一个玩家）的名字，带颜色。</summary>
         public static string Partner() => Who(CoopSession.LocalPlayerNumber == 1 ? 2 : 1);
 

@@ -153,12 +153,29 @@ namespace ProbablyStolenTogether.Sync
         /// <summary>客机现在是不是在瞄准画面（自动测试用）。</summary>
         internal static bool ClientShooting => _clientShooting;
 
+        /// <summary>
+        /// 谁举的枪（玩家编号，0 = 没人举）。两边都进入瞄准画面，但只有举枪的人能开枪、放下
+        /// （用户 2026-11-23：客机拿了枪，主机一点就开枪）。
+        /// </summary>
+        internal static int ShotgunHolder { get; private set; }
+
+        /// <summary>主机：手臂的 Update 正在读本机鼠标。对方举着枪时，这期间的开枪、放下都挡掉。</summary>
+        internal static bool SuppressLocalArmInput;
+
         internal static void HostShootingOp(ShootOp op)
         {
             if (!CoopWorld.HostActive) return;
+            if (op == ShootOp.Enter) ShotgunHolder = CoopWorld.Actor;
+            else if (op == ShootOp.Exit) ShotgunHolder = 0;
             CoopLog.Info($"霰弹枪：{op}（P{CoopWorld.Actor}）");
-            CoopWorld.SendEvent(EventKind.Shooting, a: (int)op);
+            CoopWorld.SendEvent(EventKind.Shooting, a: (int)op, b: ShotgunHolder);
         }
+
+        /// <summary>主机：对方举着枪，本机鼠标在瞄准画面里不能开枪或放下。</summary>
+        internal static bool HostArmInputBlocked => CoopWorld.HostActive && ShotgunHolder != 0 && ShotgunHolder != CoopWorld.LocalPlayer;
+
+        /// <summary>客机：瞄准画面里本机的左键、右键要不要发给主机（只有自己举的枪才发）。</summary>
+        internal static bool ClientHoldsShotgun => ShotgunHolder == CoopWorld.LocalPlayer;
 
         /// <summary>客机：点了霰弹枪（举起 / 放下），或者在瞄准画面按了右键。</summary>
         internal static void ClientShotgun(bool raise)
@@ -202,9 +219,11 @@ namespace ProbablyStolenTogether.Sync
             using (CoopWorld.Apply()) ui.Shoot();
         }
 
-        private static void ClientApplyShooting(ShootOp op)
+        private static void ClientApplyShooting(ShootOp op, int holder)
         {
             if (!CoopWorld.ClientActive) return;
+            if (op == ShootOp.Enter) ShotgunHolder = holder;
+            else if (op == ShootOp.Exit) ShotgunHolder = 0;
             var ui = StoreUIManager.Instance;
             if (ui == null) return;
             CoopLog.Info($"霰弹枪：主机 {op}（本机{(_clientShooting ? "在瞄准" : "没瞄准")}，{(PlayerStore.Instance.currentClientInstance != null ? "有" : "没有")}顾客）");

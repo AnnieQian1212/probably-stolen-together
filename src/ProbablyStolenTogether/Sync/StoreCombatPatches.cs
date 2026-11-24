@@ -20,17 +20,25 @@ namespace ProbablyStolenTogether.Sync
         }
     }
 
-    // 瞄准画面里的手臂：原版在这里读鼠标（左键开枪、右键放下）。客机把这两个操作发给主机；
-    // 原方法照常执行（呼吸晃动的动画），它调用的开枪/放下在客机上会被下面的补丁挡掉
+    // 瞄准画面里的手臂：原版在这里读鼠标（左键开枪、右键放下）。
+    // 客机：自己举的枪才把这两个操作发给主机；原方法照常执行（呼吸晃动的动画），它调用的开枪/放下在客机上会被下面的补丁挡掉。
+    // 主机：客机举着枪时，主机的鼠标不能开枪、放下（只挡这一次 Update 里的调用，别的流程照常）
     [HarmonyPatch(typeof(Arm), "Update")]
     internal static class Combat_ArmInput
     {
         private static void Prefix()
         {
-            if (!Gate.Client() || StoreUIManager.Instance == null) return;
+            if (CoopSession.IsHost)
+            {
+                StoreFlow.SuppressLocalArmInput = StoreFlow.HostArmInputBlocked;
+                return;
+            }
+            if (!Gate.Client() || StoreUIManager.Instance == null || !StoreFlow.ClientHoldsShotgun) return;
             if (Input.GetMouseButtonDown(1)) StoreFlow.ClientShotgun(false);
             if (Input.GetMouseButtonDown(0) && StoreUIManager.Instance.CanShoot()) StoreFlow.ClientFire();
         }
+
+        private static void Postfix() => StoreFlow.SuppressLocalArmInput = false;
     }
 
     [HarmonyPatch(typeof(StoreUIManager), nameof(StoreUIManager.EnterShootingMode))]
@@ -53,22 +61,23 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(StoreUIManager), nameof(StoreUIManager.ExitShootingMode))]
     internal static class Combat_ExitShooting
     {
-        private static bool Prefix() => StoreFlow.AllowShootingCall;
+        private static bool Prefix() => StoreFlow.AllowShootingCall && !StoreFlow.SuppressLocalArmInput;
 
-        private static void Postfix()
+        // 前缀挡掉时 Harmony 仍会执行后缀：没真的放下就不要告诉客机
+        private static void Postfix(bool __runOriginal)
         {
-            if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostShootingOp(ShootOp.Exit);
+            if (__runOriginal && CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostShootingOp(ShootOp.Exit);
         }
     }
 
     [HarmonyPatch(typeof(StoreUIManager), nameof(StoreUIManager.Shoot))]
     internal static class Combat_Shoot
     {
-        private static bool Prefix() => StoreFlow.AllowShootingCall;
+        private static bool Prefix() => StoreFlow.AllowShootingCall && !StoreFlow.SuppressLocalArmInput;
 
-        private static void Postfix()
+        private static void Postfix(bool __runOriginal)
         {
-            if (!CoopSession.IsHost || !Gate.HostBroadcast()) return;
+            if (!__runOriginal || !CoopSession.IsHost || !Gate.HostBroadcast()) return;
             StoreFlow.HostShootingOp(ShootOp.Shot);
             StoreFlow.HostAnnounce(CoopWorld.Actor, L.T("act_shotgun_fire"));
         }

@@ -43,7 +43,7 @@ namespace ProbablyStolenTogether.Sync
             }
             else if (CoopWorld.IsClientWorld)
             {
-                UI.Overlay.Toast(L.T("toast_host_left_menu"), 4f);
+                UI.Overlay.Toast(L.T("toast_host_left_menu", UI.Overlay.Colored(string.IsNullOrEmpty(_partnerName) ? "P1" : _partnerName, CoopSession.HostColor)), 4f);
                 CoopRunner.After(2.5f, () =>
                 {
                     if (CoopWorld.IsClientWorld && !CoopSession.IsConnected)

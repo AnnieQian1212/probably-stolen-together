@@ -971,10 +971,10 @@ namespace ProbablyStolenTogether.Debugging
             Record("结算平板上的服务（价格、冷却、勾选）两边一样", hs == cs, hs == cs ? hs : $"\n      主机 {hs}\n      客机 {cs}");
 
             yield return ClientDo("endday");
-            yield return Delay(2f);
-            Record("客机准备后还没换日", StoreStation.Instance.dayCounter == day && StoreFlow.ReadyP2, $"P2 准备 = {StoreFlow.ReadyP2}");
-            EndOfDayUIManager.Instance.OnEndDayButtonClick();
-            Log("主机也准备了，开始换日");
+            yield return Delay(1.2f);
+            Record("客机点结束这一天，主机弹出同意窗口", Votes.DevDialogOnTop(), Votes.DevDialogInfo());
+            yield return Shot("end_day_vote");
+            Log("等主机同意（测试里自动同意），开始换日");
             // 先等主机把新一天的快照发出去（这时客机标记为未就绪），再等客机载入完成
             yield return Wait(() => StoreStation.Instance != null && StoreStation.Instance.dayCounter == day + 1 && !CoopWorld.RemoteWorldReady, 120f);
             yield return Wait(() => CoopWorld.HostActive, 180f);

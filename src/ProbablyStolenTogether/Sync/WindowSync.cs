@@ -16,6 +16,12 @@ namespace ProbablyStolenTogether.Sync
     /// - 鉴定结果私有：谁鉴定过哪件物品由主机记录并同步；物品 tooltip 里的鉴定信息只对鉴定过的人显示（价格照常，Q2 已确认）。
     /// - 客机揭穿/发现物品特征的操作改成请求，由主机执行（揭穿会影响价格和顾客反应，必须两边一致）。
     /// </summary>
+    [HarmonyPatch(typeof(TreeNodeRender), nameof(TreeNodeRender.OnEndDrag))]
+    internal static class Win_DragEnd
+    {
+        private static void Postfix(TreeNodeRender __instance) => WindowSync.LocalDragEnded(__instance);
+    }
+
     internal static class WindowSync
     {
         private static readonly Dictionary<int, string> RemoteItemWindows = new Dictionary<int, string>();
@@ -42,6 +48,7 @@ namespace ProbablyStolenTogether.Sync
                 else if (!string.IsNullOrEmpty(w.Label)) { if (w.Open) RemotePanels.Add(w.Label); else RemotePanels.Remove(w.Label); }
                 TrackOrder(w.Label, w.Open);
             });
+            CoopSession.On(MsgType.WindowMove, m => ApplyRemoteMove((WindowMoveMsg)m));
             CoopSession.On(MsgType.Appraised, m =>
             {
                 var a = (AppraisedMsg)m;
@@ -210,6 +217,54 @@ namespace ProbablyStolenTogether.Sync
         {
             if (!CoopSession.IsConnected) return;
             CoopSession.Send(new WindowMarkMsg { ItemId = 0, Open = open, Label = L.T(labelKey) }, Delivery.Reliable);
+        }
+
+        // ───────────── 拖动窗口（同步模式） ─────────────
+        // 用户 2026-11-23："同步窗口的功能里拖动窗口没同步"。拖完一个物品窗口就把位置发给对方，对方那件物品的同一个窗口开着就挪过去。
+        // 位置按游戏区域左上角算（屏幕比例不是 16:9 时游戏区域两边有黑边，窗口坐标的原点在屏幕左上角）
+
+        private static readonly System.Reflection.FieldInfo WindowBackground = AccessTools.Field(typeof(PixelWindow), "background");
+        private static readonly System.Reflection.MethodInfo WindowDockOffset = AccessTools.Method(typeof(PixelWindow), "DockAnchorOffset");
+
+        private static Vector2 DockOffset(PixelWindow w)
+        {
+            try { return WindowDockOffset != null ? (Vector2)WindowDockOffset.Invoke(w, null) : Vector2.zero; }
+            catch { return Vector2.zero; }
+        }
+
+        /// <summary>某个界面节点拖完了：是物品窗口的背景（拖的是窗口本身）就把位置发给对方。</summary>
+        internal static void LocalDragEnded(TreeNodeRender node)
+        {
+            if (node == null || !CoopSession.IsConnected || _mirroring || WindowBackground == null) return;
+            PixelWindow w;
+            try { w = node.FindParentWindow(); } catch { return; }
+            if (w == null || !w.canMove || !ReferenceEquals(WindowBackground.GetValue(w), node)) return;
+            GameItem item = null;
+            bool examine = false;
+            if (!WindowItems.TryGetValue(w, out item))
+            {
+                try { item = w.parentItems != null && w.parentItems.Count > 0 ? w.parentItems[0] : null; } catch { }
+            }
+            if (item == null) return;
+            if (ReferenceEquals(item.examineWindow, w)) examine = true;
+            else if (!ReferenceEquals(item.contentWindow, w)) return;
+            Vector2 pos = w.rectTransform.anchoredPosition - DockOffset(w);
+            CoopSession.Send(new WindowMoveMsg { ItemId = item.uniqueId, Examine = examine, X = pos.x, Y = pos.y }, Delivery.Reliable);
+        }
+
+        private static void ApplyRemoteMove(WindowMoveMsg m)
+        {
+            if (!Config.SyncWindows.Value) return;
+            var item = CoopWorld.FindItem(m.ItemId);
+            var w = item == null ? null : (m.Examine ? item.examineWindow : item.contentWindow);
+            if (w == null || !w.IsVisible()) return;
+            try
+            {
+                // 和游戏恢复窗口位置的做法一样：设位置，再让游戏把窗口夹回屏幕里
+                w.rectTransform.anchoredPosition = new Vector2(m.X, m.Y) + DockOffset(w);
+                w.FixBounds();
+            }
+            catch (Exception e) { CoopLog.Warn($"照着对方挪窗口出错: {e.Message}"); }
         }
 
         // ───────────── 鉴定 ─────────────

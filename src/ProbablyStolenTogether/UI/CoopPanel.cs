@@ -251,7 +251,6 @@ namespace ProbablyStolenTogether.UI
             switch (d.Kind)
             {
                 case ModDiffKind.MissingOnJoiner: what = L.T("diff_missing", m.Name, m.Version); break;
-                case ModDiffKind.ExtraOnJoiner: what = L.T("diff_extra", m.Name, m.Version); break;
                 default: what = L.T("diff_version", m.Name, d.Host.Version, d.Joiner.Version); break;
             }
             what += m.FromWorkshop ? L.T("diff_from_workshop") : L.T("diff_from_local");

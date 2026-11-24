@@ -22,7 +22,7 @@ namespace ProbablyStolenTogether.Sync
         // ───── 主机 ─────
         private static readonly Dictionary<InvRef, uint> SentInvHash = new Dictionary<InvRef, uint>();
         private static readonly Dictionary<int, uint> SentItemHash = new Dictionary<int, uint>();
-        private static float _nextSweep;
+        private static float _nextSweep, _lastSweepAt;
         /// <summary>主机：谁拿着哪件物品（物品 uniqueId → 玩家编号）。</summary>
         private static readonly Dictionary<int, int> Holders = new Dictionary<int, int>();
 
@@ -96,6 +96,7 @@ namespace ProbablyStolenTogether.Sync
             float now = Time.unscaledTime;
             if (now < _nextSweep) return;
             _nextSweep = now + SweepInterval;
+            _lastSweepAt = now;
             try { Sweep(); }
             catch (Exception e) { CoopLog.Error("物品同步扫描出错: " + e); }
         }
@@ -119,12 +120,14 @@ namespace ProbablyStolenTogether.Sync
                 if (!SentItemHash.TryGetValue(item.uniqueId, out uint sent) || sent != h) newOrChanged.Add(item);
             });
 
-            // 新物品、内部状态变了的物品：先发完整数据。容器连同里面的东西一起编码，所以祖先已经要发的物品不再单独发
-            var changedIds = new HashSet<int>(newOrChanged.Select(i => i.uniqueId));
+            // 新物品：发完整数据（容器连同里面的东西一起编码，所以祖先已经要发的新物品不再单独发）。
+            // 客机已经有的物品只是自己的状态变了：只发它自己，不带里面的东西
+            var newIds = new HashSet<int>(newOrChanged.Where(i => !SentItemHash.ContainsKey(i.uniqueId)).Select(i => i.uniqueId));
             foreach (var item in newOrChanged)
             {
                 SentItemHash[item.uniqueId] = StateHash(item);
-                if (HasAncestorIn(item, changedIds)) continue;
+                if (!newIds.Contains(item.uniqueId)) { SendItemState(item); continue; }
+                if (HasAncestorIn(item, newIds)) continue;
                 SendItem(item);
             }
 
@@ -188,6 +191,41 @@ namespace ProbablyStolenTogether.Sync
             {
                 CoopLog.Warn($"编码物品 {item?.identifier}#{item?.uniqueId} 失败: {e.Message}");
             }
+        }
+
+        /// <summary>只发物品本身（不带里面的东西），客机原地更新。</summary>
+        private static void SendItemState(GameItem item)
+        {
+            try
+            {
+                var store = PlayerStore.Instance;
+                if (store.savedItemFeatureList == null) store.savedItemFeatureList = new List<ItemFeature>();
+                int before = store.savedItemFeatureList.Count;
+                string json = store.EncodeItem(item);
+                var features = store.savedItemFeatureList.Skip(before).Where(f => f != null && f.parentItemUniqueId == item.uniqueId).ToList();
+                store.savedItemFeatureList.RemoveRange(before, store.savedItemFeatureList.Count - before);
+                var state = JsonUtility.FromJson<SaveState>(json);
+                if (state?.saveItems == null || state.saveItems.Count == 0) { SendItem(item); return; }
+                state.saveItems = new List<SaveItemNode> { state.saveItems[0] };
+                byte[] fbytes = features.Count > 0 ? ES3.Serialize<List<ItemFeature>>(features) : new byte[0];
+                CoopSession.Send(new ItemDataMsg
+                {
+                    UniqueId = item.uniqueId, Json = JsonUtility.ToJson(state), Features = fbytes,
+                    StateOnly = true, InvCount = CoopWorld.ContentsOf(item).Count,
+                }, Delivery.Reliable);
+            }
+            catch (Exception e)
+            {
+                CoopLog.Warn($"编码物品状态 {item?.identifier}#{item?.uniqueId} 失败，改发完整的: {e.Message}");
+                SendItem(item);
+            }
+        }
+
+        /// <summary>主机本地刚挪了物品：不等下一次定时扫描，马上发（拖东西时对方看到的延迟少 0.4 秒）。</summary>
+        internal static void SweepSoon()
+        {
+            // 连续挪很多东西时（例如结算）最多每 0.15 秒扫一次，扫描本身要遍历店里所有物品
+            if (CoopWorld.HostActive) _nextSweep = Mathf.Min(_nextSweep, Mathf.Max(Time.unscaledTime + 0.05f, _lastSweepAt + 0.15f));
         }
 
         // ───── 校验值 ─────
@@ -443,7 +481,7 @@ namespace ProbablyStolenTogether.Sync
             float now = Time.unscaledTime;
             if (now >= _nextRequestFlush && RequestQueue.Count > 0)
             {
-                _nextRequestFlush = now + 0.2f;
+                _nextRequestFlush = now + 0.05f;
                 CoopSession.Send(new ItemRequestMsg { Ids = new List<int>(RequestQueue) }, Delivery.Reliable);
                 RequestQueue.Clear();
             }
@@ -552,6 +590,13 @@ namespace ProbablyStolenTogether.Sync
 #endif
                 GameInventory oldInv = null;
                 ItemSlot? oldSlot = null;
+                if (m.StateOnly)
+                {
+                    // 只有物品本身：客机有这件物品就原地改，没有或者对不上就要完整的
+                    if (!(index.TryGetValue(m.UniqueId, out var self) || Parked.TryGetValue(m.UniqueId, out self)) || !ApplyRootState(m, self))
+                        RequestItem(m.UniqueId);
+                    return;
+                }
                 if (index.TryGetValue(m.UniqueId, out var existing) || Parked.TryGetValue(m.UniqueId, out existing))
                 {
                     // 只是状态变了（结构没变）：直接改现有的物品，不删了重建（重建一件大约要一百多毫秒，
@@ -683,6 +728,35 @@ namespace ProbablyStolenTogether.Sync
                     it.ValidateShapeState();
                     MachineSync.AfterStateApplied(it);
                 }
+            }
+            return true;
+        }
+
+        /// <summary>只更新物品本身（数量、标签、价值、图、特征）。格子数和主机不一样（结构变了，例如加了扩展包）返回 false。</summary>
+        private static bool ApplyRootState(ItemDataMsg m, GameItem existing)
+        {
+            var nodes = JsonUtility.FromJson<SaveState>(m.Json)?.saveItems;
+            if (nodes == null || nodes.Count == 0) return false;
+            var n = nodes[0];
+            if (n.uniqueId != existing.uniqueId || n.identifier != existing.identifier) return false;
+            if (CoopWorld.ContentsOf(existing).Count != m.InvCount) return false;
+            uint before = StateHash(existing);
+            existing.unitCount = n.unitCount;
+            existing.state = n.itemState.Clone();
+            existing.unitBaseValue = n.unitBaseValue;
+            existing.unitValue = n.unitValue;
+            existing.lateUnitValue = n.lateUnitValue;
+            existing.backupUnitValue = n.backupUnitValue;
+            if (!string.IsNullOrEmpty(n.spritePath) && (n.spritePath != existing.spritePath || n.spriteAtlasPath != existing.spriteAtlasPath))
+                existing.SetSprite(n.spriteAtlasPath, n.spritePath);
+            existing.RemoveAllFeature();
+            if (m.Features != null && m.Features.Length > 0)
+                foreach (var f in ES3.Deserialize<List<ItemFeature>>(m.Features))
+                    if (f != null && f.parentItemUniqueId == existing.uniqueId) existing.itemFeatures.Add(f);
+            if (StateHash(existing) != before)
+            {
+                existing.ValidateShapeState();
+                MachineSync.AfterStateApplied(existing);
             }
             return true;
         }
@@ -928,6 +1002,7 @@ namespace ProbablyStolenTogether.Sync
     {
         private static bool Prefix(GameGridInventory __instance, GameItem item, ref bool __result)
         {
+            ItemSync.SweepSoon();
             if (!ItemSync.ClientInterceptsMoves || item == null) return true;
             ItemSync.ClientRequestMove(item, __instance, new GridShapeBuilder(item.modifiedShape), item.unitCount);
             __result = false;
@@ -940,6 +1015,7 @@ namespace ProbablyStolenTogether.Sync
     {
         private static bool Prefix(GameSlotInventory __instance, GameItem item, ref bool __result)
         {
+            ItemSync.SweepSoon();
             if (!ItemSync.ClientInterceptsMoves || item == null) return true;
             ItemSync.ClientRequestMove(item, __instance, new GridShapeBuilder(item.modifiedShape), item.unitCount);
             __result = false;

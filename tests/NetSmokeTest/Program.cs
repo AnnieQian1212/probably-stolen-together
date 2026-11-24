@@ -126,6 +126,11 @@ namespace NetSmokeTest
 
             var item = RoundTrip(new ItemDataMsg { UniqueId = 7, Json = "{\"saveItems\":[{\"name\":\"中文\"}]}", Features = new byte[] { 1, 2, 3 } });
             Check(item.UniqueId == 7 && item.Json.Contains("中文") && item.Features.Length == 3, "ItemData JSON 和特征字节");
+            string bigJson = "{\"saveItems\":[" + string.Join(",", System.Linq.Enumerable.Repeat("{\"name\":\"中文物品\",\"x\":12345}", 2000)) + "]}";
+            var big = RoundTrip(new ItemDataMsg { UniqueId = 8, Json = bigJson, StateOnly = true, InvCount = 3, Features = new byte[] { 9 } });
+            Check(big.Json == bigJson && big.StateOnly && big.InvCount == 3 && big.Features.Length == 1, "ItemData 大 JSON 压缩、只带物品本身");
+            var bw = new NetWriter(); new ItemDataMsg { UniqueId = 8, Json = bigJson }.Write(bw); int bigLen = bw.Length;
+            Check(bigLen < System.Text.Encoding.UTF8.GetByteCount(bigJson) / 5, $"ItemData 大 JSON 压缩后变小（{System.Text.Encoding.UTF8.GetByteCount(bigJson)} → {bigLen}）");
 
             int packed = RequestMsg.PackPos(23, 9, 2, true);
             RequestMsg.UnpackPos(packed, out int px, out int py, out int po, out bool pf);
@@ -149,6 +154,15 @@ namespace NetSmokeTest
             var use = RoundTrip(new RequestMsg { Kind = RequestKind.UseOnItem, A = 11, B = -12 });
             Check(use.Kind == RequestKind.UseOnItem && use.A == 11 && use.B == -12, "把物品用在物品上的请求");
             var widget = RoundTrip(new RequestMsg { Kind = RequestKind.MachineWidget, A = 5, B = 3, C = 4, D = -2500, E = 7500 });
+            var move = RoundTrip(new WindowMoveMsg { ItemId = 77, Examine = true, X = 123.5f, Y = -45.25f });
+            Check(move.ItemId == 77 && move.Examine && move.X == 123.5f && move.Y == -45.25f, "窗口拖动位置");
+            var rec = RoundTrip(new SecRecordMsg { CrimeTypes = new List<string> { "CONTRABAND" }, CrimeAmount = new List<int> { 3 }, CrimeAmountTotal = new List<int> { 9 },
+                EvidenceLevel = 2, RecommendedAction = 1, State = 1, CaseOfficer = "Lun", Note = "备注", Trackers = new[] { 1, 2, 3, 4, 5, 6, 7, 8, 0 } });
+            Check(rec.CrimeTypes[0] == "CONTRABAND" && rec.CrimeAmountTotal[0] == 9 && rec.CaseOfficer == "Lun" && rec.Note == "备注" && rec.Trackers[7] == 8, "治安档案内容");
+            var phone = RoundTrip(new PhoneLineMsg { LineId = 3, Title = "CLIENT", Text = "喂？", Choices = new List<string> { "订货", "挂断" } });
+            Check(phone.Text == "喂？" && phone.Choices.Count == 2 && phone.Choices[1] == "挂断", "电话对话一句");
+            var call = RoundTrip(new RequestMsg { Kind = RequestKind.PhoneCall, S = "5550123456789" });
+            Check(call.Kind == RequestKind.PhoneCall && long.Parse(call.S) == 5550123456789L, "电话号码请求");
             Check(widget.Kind == RequestKind.MachineWidget && widget.D == -2500 && widget.E == 7500, "机器控件请求");
 
             var line = RoundTrip(new DialogueLineMsg { LineId = 9, Title = "PLAYER", Text = "你好", Choices = new List<string> { "买", "不买" }, ChoiceEnabled = new List<bool> { true, false } });

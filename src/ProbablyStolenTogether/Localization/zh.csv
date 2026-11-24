@@ -41,7 +41,6 @@ reject_you_line,你：{0}
 mod_version_line,v{0}（协议 {1}）
 # {0} mod 名  {1} 版本
 diff_missing,你缺少：{0} v{1}
-diff_extra,主机没有：{0} v{1}
 # {0} mod 名  {1} 主机的版本  {2} 你的版本
 diff_version,版本不同：{0}（主机 v{1}，你 v{2}）
 diff_from_workshop,（创意工坊）
@@ -150,6 +149,9 @@ vote_close_shop,{0} 想关店
 vote_go_outside,{0} 想出门
 vote_return,{0} 想回店里
 vote_sleep,{0} 想睡觉
+vote_end_day,{0} 想结束这一天
+# {0} 勾选的服务  {1} 总价
+vote_end_day_services,服务：{0}（共 {1}）
 # {0} 排队的顾客数
 vote_close_queue,门外还有 {0} 位顾客在排队
 # {0} 发起的人  {1} 地点
@@ -171,14 +173,15 @@ act_shotgun_raise,举起霰弹枪
 act_shotgun_fire,开枪
 
 # ── 结算和换日 ──
-toast_you_ready,你准备好了
-toast_you_not_ready,已取消准备
-# {0} 对方名字
-toast_waiting_ready,等 {0} 准备
-toast_night_running,主机正在结算这一天…
+# {0} 主机的名字
+toast_services_changed,服务改了，请重新点结束这一天
+# {0} 主机的名字
+toast_night_running,{0} 正在结算这一天…
 toast_new_day_sync,新的一天，正在同步…
-toast_receiving_world,正在接收主机的店…
-toast_world_failed,载入主机的店失败
+# {0} 主机的名字
+toast_receiving_world,正在接收 {0} 的店…
+# {0} 主机的名字
+toast_world_failed,载入 {0} 的店失败
 
 # ── 对话和议价 ──
 # {0} 谁  {1} 选项
@@ -218,7 +221,8 @@ panel_inspection,鉴定
 # {0} 对方名字
 wait_header,{0} 掉线了
 wait_reconnecting,等待重连
-toast_host_left_menu,主机断开了，正在回主菜单…
+# {0} 主机的名字
+toast_host_left_menu,{0} 断开了，正在回主菜单…
 toast_join_from_menu,回到主菜单再加入
 toast_host_only,这个操作暂时只有主机能做
 # {0} 对方名字

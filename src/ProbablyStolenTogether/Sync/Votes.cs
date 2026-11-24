@@ -116,7 +116,7 @@ namespace ProbablyStolenTogether.Sync
         private static void ShowDialog(VoteMsg m)
         {
             var ui = CustomUIManager.Instance;
-            string text = Describe(m.Kind, UI.Overlay.Who(m.Proposer), m.Label);
+            string text = Describe(m.Kind, UI.Overlay.Who(m.Proposer), m.Label, m.Arg);
             if (ui == null)
             {
                 // 没有窗口系统（不应该发生）：直接同意，免得卡住
@@ -174,7 +174,7 @@ namespace ProbablyStolenTogether.Sync
             _window = null;
         }
 
-        private static string Describe(VoteKind kind, string who, string label)
+        private static string Describe(VoteKind kind, string who, string label, string arg)
         {
             switch (kind)
             {
@@ -184,6 +184,9 @@ namespace ProbablyStolenTogether.Sync
                 case VoteKind.ReturnToStore: return L.T("vote_return", who);
                 case VoteKind.OpenShop: return L.T("vote_open_shop", who);
                 case VoteKind.Sleep: return L.T("vote_sleep", who);
+                case VoteKind.EndDay:
+                    string services = StoreFlow.EndDayServicesText(arg);
+                    return string.IsNullOrEmpty(services) ? L.T("vote_end_day", who) : L.T("vote_end_day", who) + "\n" + services;
                 default: return kind.ToString();
             }
         }

@@ -23,6 +23,7 @@ namespace ProbablyStolenTogether.Sync
             CoopSession.On(MsgType.DialogueLine, m => ClientApplyLine((DialogueLineMsg)m));
             CoopSession.On(MsgType.DialogueControl, m => ClientApplyDialogueControl((DialogueControlMsg)m));
             CoopSession.On(MsgType.DayFlow, m => ClientApplyDayFlow((DayFlowMsg)m));
+            InitRecordSync();
             // 游戏给 mod 的事件：出发/回店时黑屏中间"到达/离开"那段的开始和结束
             ModHook.OnAfterhourArriveEarly += _ => ClientTravelApplyBegin();
             ModHook.OnAfterhourArriveLate += _ => ClientTravelApplyEnd();
@@ -40,6 +41,7 @@ namespace ProbablyStolenTogether.Sync
         {
             if (CoopWorld.HostActive) HostBroadcastState();
             if (CoopWorld.ClientActive) { ClientRefreshTablet(); ClientAimUpdate(); }
+            UpdateRecordPanel();
             // 兜底：到达/离开那段 10 秒还没结束（不该发生），也要恢复，免得客机之后的拖放都不发给主机
             if (_travelApplyHeld && Time.unscaledTime - _travelApplyAt > 10f) ClientTravelApplyEnd();
             if (_mirroringTravel && !_travelApplyHeld && Time.unscaledTime - _mirroringSince > 10f) _mirroringTravel = false;
@@ -175,6 +177,11 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.MachineWidget:
                         case RequestKind.ItemToggle:
                             MachineSync.HostHandle(req); break;
+                        case RequestKind.PhoneCall:
+                        case RequestKind.PhoneAdvance:
+                        case RequestKind.PhoneChoice:
+                        case RequestKind.PhoneHang:
+                            PhoneSync.HostHandle(req); break;
                         case RequestKind.Shutter: HostShutter(2); break;
                         case RequestKind.Bell: HostBell(); break;
                         case RequestKind.Report: using (CoopWorld.Apply()) StoreSecButton.Instance?.OnClick(); break;
@@ -187,7 +194,7 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.Negotiation: HostNegotiation(req); break;
                         case RequestKind.Bargain: HostBargain(req); break;
                         case RequestKind.Bedroll: HostProposeSleep(2); break;
-                        case RequestKind.EndOfDayReady: HostReady(2, req.A != 0); break;
+                        case RequestKind.EndOfDayReady: HostProposeEndDay(2); break;
                         case RequestKind.EndOfDayService: HostToggleService(req.S, req.A != 0); break;
                         case RequestKind.StoreDoor: HostProposeGoOutside(2); break;
                         case RequestKind.Backpack: HostChooseBackpack(req.A); break;
@@ -224,7 +231,7 @@ namespace ProbablyStolenTogether.Sync
                 case EventKind.ChecksumMismatch:
                     Debugging.Checksums.OnRemoteMismatch(); break;
                 case EventKind.Shooting:
-                    ClientApplyShooting((ShootOp)m.A); break;
+                    ClientApplyShooting((ShootOp)m.A, m.B); break;
                 case EventKind.SecGuard:
                     ClientApplySecGuard(m.A, m.B, m.S); break;
                 default:
@@ -566,12 +573,15 @@ namespace ProbablyStolenTogether.Sync
             }
         }
 
+        /// <summary>这个按钮算不算"开始这一轮议价"（之后对方就不能按交易按钮了）。只在列表里选物品不算。</summary>
+        internal static bool ClaimsNegotiation(NegotiationButton b) => b != NegotiationButton.Row;
+
         private static void HostNegotiation(RequestMsg req)
         {
-            if (!CheckNegotiationOwner(2)) { CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_nego_owned_short"); return; }
+            var button = (NegotiationButton)req.A;
+            if (ClaimsNegotiation(button) && !CheckNegotiationOwner(2)) { CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_nego_owned_short"); return; }
             var n = NegociationUIManager.Instance;
             if (n == null) return;
-            var button = (NegotiationButton)req.A;
             string extra = "";
             using (CoopWorld.Apply())
             {
@@ -817,23 +827,59 @@ namespace ProbablyStolenTogether.Sync
             catch (Exception e) { return "出错 " + e.Message; }
         }
 
-        /// <summary>主机：某一方点了"结束这一天"（准备/取消准备）。两人都准备好就执行原版换日。</summary>
-        internal static void HostReady(int player, bool ready)
+        /// <summary>
+        /// 主机：某一方在结算平板上点了"结束这一天"。发起投票，投票里带上勾选的服务（id）和总价，对方同意后执行原版换日。
+        /// 投票期间又改了服务、或者关了平板，通过时就不执行（服务以投票时看到的为准）。
+        /// </summary>
+        internal static void HostProposeEndDay(int player)
         {
-            if (player == 1) _readyP1 = ready; else _readyP2 = ready;
-            CoopLog.Info($"P{player} {(ready ? "准备好了" : "取消准备")}（P1={_readyP1}, P2={_readyP2}）");
-            if (CoopSession.IsConnected) CoopSession.Send(BuildDayFlow(DayFlowOp.ReadyState), Delivery.Reliable);
-            if (_readyP1 && (_readyP2 || !CoopSession.IsConnected))
+            var ui = EndOfDayUIManager.Instance;
+            if (ui == null || !ui.IsOpen) return;
+            string sig = ServiceSignature();
+            Votes.HostPropose(VoteKind.EndDay, player, sig, "", () => HostRunNight(sig));
+        }
+
+        private static void HostRunNight(string sig)
+        {
+            var ui = EndOfDayUIManager.Instance;
+            if (ui == null || !ui.IsOpen) return;
+            if (ServiceSignature() != sig)
             {
-                _readyP1 = _readyP2 = false;
-                _nightPending = CoopSession.IsConnected;
-                if (CoopSession.IsConnected) CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.NightStarted }, Delivery.Reliable);
-                using (CoopWorld.Apply()) EndOfDayUIManager.Instance?.OnEndDayButtonClick();
+                CoopLog.Info("投票期间服务改了，不换日");
+                UI.Overlay.Toast(L.T("toast_services_changed"), 3f);
+                if (CoopSession.IsConnected) CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_services_changed");
+                return;
             }
-            else if (player == 1 && ready)
+            _readyP1 = _readyP2 = false;
+            _nightPending = CoopSession.IsConnected;
+            if (CoopSession.IsConnected) CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.NightStarted }, Delivery.Reliable);
+            using (CoopWorld.Apply()) ui.OnEndDayButtonClick();
+        }
+
+        /// <summary>勾选的服务和总价："POWER_SERVICE,JANITORIAL_SERVICE|120"。</summary>
+        private static string ServiceSignature()
+        {
+            try
             {
-                UI.Overlay.Toast(L.T("toast_waiting_ready", UI.Overlay.Partner()), 3f);
+                var used = PlayerStore.Instance.storeService.Where(s => s != null && s.unlocked && s.isUsing).ToList();
+                return string.Join(",", used.Select(s => s.id)) + "|" + used.Sum(s => s.cost);
             }
+            catch { return "|0"; }
+        }
+
+        /// <summary>投票窗口第二行：用本机语言的服务名，例如"服务：电力、保洁（共 120）"；没勾服务返回空。</summary>
+        internal static string EndDayServicesText(string sig)
+        {
+            if (string.IsNullOrEmpty(sig)) return "";
+            var parts = sig.Split('|');
+            var ids = parts[0].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            if (ids.Length == 0) return "";
+            var names = ids.Select(id =>
+            {
+                var s = PlayerStore.Instance?.storeService?.FirstOrDefault(x => x != null && x.id == id);
+                return s != null && !string.IsNullOrEmpty(s.displayName) ? s.displayName : id;
+            });
+            return L.T("vote_end_day_services", string.Join("、", names), parts.Length > 1 ? parts[1] : "0");
         }
 
         private static readonly System.Reflection.MethodInfo OnToggledMethod = AccessTools.Method(typeof(EndOfDayUIManager), "OnToggled");
@@ -848,7 +894,7 @@ namespace ProbablyStolenTogether.Sync
 
         internal static void HostServicesChanged()
         {
-            _readyP1 = _readyP2 = false; // 改了服务，两人都要重新确认
+            // 把勾选变化发给客机（DayFlowOp.ReadyState 现在只用来刷新服务）
             if (CoopWorld.HostActive) CoopSession.Send(BuildDayFlow(DayFlowOp.ReadyState), Delivery.Reliable);
         }
 
@@ -888,7 +934,7 @@ namespace ProbablyStolenTogether.Sync
                             break;
                         case DayFlowOp.NightStarted:
                             if (EndOfDayUIManager.Instance != null && EndOfDayUIManager.Instance.IsOpen) EndOfDayUIManager.Instance.CloseUI(false);
-                            UI.Overlay.Toast(L.T("toast_night_running"), 6f);
+                            UI.Overlay.Toast(L.T("toast_night_running", UI.Overlay.Who(1)), 6f);
                             break;
                         case DayFlowOp.BackpackChoose:
                             ClientShowBackpackChoice();

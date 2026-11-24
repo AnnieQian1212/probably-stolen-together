@@ -169,7 +169,7 @@ namespace ProbablyStolenTogether.Sync
             _rxReason = m.Reason;
             CoopWorld.WorldLoaded = false;
             CoopLog.Info($"开始接收快照 #{m.SnapId}（{m.Reason}，第 {m.Day} 天，{m.TotalBytes / 1024} KB，{m.ChunkCount} 片）");
-            UI.Overlay.Toast(m.Reason == SnapshotReason.NewDay ? L.T("toast_new_day_sync") : L.T("toast_receiving_world"), 4f);
+            UI.Overlay.Toast(m.Reason == SnapshotReason.NewDay ? L.T("toast_new_day_sync") : L.T("toast_receiving_world", UI.Overlay.Who(1)), 4f);
             if (m.ChunkCount == 0) Complete();
         }
 
@@ -196,7 +196,7 @@ namespace ProbablyStolenTogether.Sync
             catch (Exception e)
             {
                 CoopLog.Error("快照解析失败: " + e);
-                UI.Overlay.Toast(L.T("toast_world_failed"), 5f);
+                UI.Overlay.Toast(L.T("toast_world_failed", UI.Overlay.Who(1)), 5f);
                 return;
             }
             finally
@@ -338,25 +338,9 @@ namespace ProbablyStolenTogether.Sync
 
         // ───────────── 压缩 ─────────────
 
-        private static byte[] Gzip(byte[] data)
-        {
-            using (var ms = new MemoryStream())
-            {
-                using (var gz = new GZipStream(ms, CompressionLevel.Fastest, true)) gz.Write(data, 0, data.Length);
-                return ms.ToArray();
-            }
-        }
+        private static byte[] Gzip(byte[] data) => Gz.Pack(data);
 
-        private static byte[] Gunzip(byte[] data)
-        {
-            using (var input = new MemoryStream(data))
-            using (var gz = new GZipStream(input, CompressionMode.Decompress))
-            using (var output = new MemoryStream())
-            {
-                gz.CopyTo(output);
-                return output.ToArray();
-            }
-        }
+        private static byte[] Gunzip(byte[] data) => Gz.Unpack(data);
     }
 
     // ───────────── 客机：把读存档换成读快照 ─────────────
@@ -384,7 +368,7 @@ namespace ProbablyStolenTogether.Sync
             {
                 CoopLog.Error("从快照载入失败: " + e);
                 Snapshot.PendingStore = Snapshot.PendingStation = null;
-                UI.Overlay.Toast(L.T("toast_world_failed"), 5f);
+                UI.Overlay.Toast(L.T("toast_world_failed", UI.Overlay.Who(1)), 5f);
             }
             return false;
         }

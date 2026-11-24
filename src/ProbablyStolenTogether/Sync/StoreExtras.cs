@@ -24,14 +24,121 @@ namespace ProbablyStolenTogether.Sync
             using (CoopWorld.Apply()) StorePoster.Instance?.OnClick();
         }
 
+        // 客机点海报：本机马上掀开/放下（换图、出声音），同时请主机做同样的事。
+        // 以前要等主机的状态回来才换图，客机这边看起来像没有动画（用户 2026-11-23）。
+        // 刚点完的一小会儿里，主机还没处理请求时发来的旧状态不要把它改回去
+        private static float _posterLocalUntil;
+
+        internal static void ClientClickPoster()
+        {
+            CoopWorld.SendRequest(RequestKind.Poster);
+            var p = StorePoster.Instance;
+            if (p == null) return;
+            _posterLocalUntil = UnityEngine.Time.unscaledTime + 1.5f;
+            using (CoopWorld.Apply())
+            {
+                if (p.isPulled) p.PullDown(); else p.PullUp();
+            }
+        }
+
         private static void ClientApplyPoster(bool pulled)
         {
             var p = StorePoster.Instance;
             if (p == null || p.isPulled == pulled) return;
+            if (UnityEngine.Time.unscaledTime < _posterLocalUntil) return;
             using (CoopWorld.Apply())
             {
                 if (pulled) p.PullUp(); else p.PullDown();
             }
+        }
+
+        // ═════════════ 治安档案（"搜查档案"） ═════════════
+        // 双击情报物品打开的全屏面板，显示 PlayerStore.secData。一方打开/关上，另一方也跟着；
+        // 打开时主机把档案内容发给客机（白天主机卖违禁品、行贿等都会改它，以前只在加入和新的一天才同步）。
+        // 关面板的按钮在预制件里接线，看不到走的是哪个方法，所以每帧看面板是不是开着
+
+        private static bool _recordWasOpen, _recordApplying;
+
+        private static bool RecordOpen()
+        {
+            try { var r = RecordUIManager.Instance; return r != null && r.UIPanel != null && r.UIPanel.activeSelf; }
+            catch { return false; }
+        }
+
+        internal static void UpdateRecordPanel()
+        {
+            bool open = RecordOpen();
+            if (open == _recordWasOpen) return;
+            _recordWasOpen = open;
+            if (_recordApplying || !CoopSession.IsConnected || !(CoopWorld.HostActive || CoopWorld.ClientActive)) return;
+            if (CoopSession.IsHost)
+            {
+                if (open) HostSendSecRecord();
+                CoopWorld.SendEvent(EventKind.SharedPanel, a: 2, b: open ? 1 : 0);
+            }
+            else CoopWorld.SendRequest(RequestKind.SharedPanel, a: 2, b: open ? 1 : 0);
+        }
+
+        private static void ApplyRecordPanel(bool open)
+        {
+            var r = RecordUIManager.Instance;
+            if (r == null || r.UIPanel == null || RecordOpen() == open) return;
+            if (open && CoopSession.IsHost) HostSendSecRecord();
+            _recordApplying = true;
+            try
+            {
+                using (CoopWorld.Apply())
+                {
+                    if (open) r.OpenUI(); else r.CloseUI();
+                }
+                _recordWasOpen = RecordOpen();
+            }
+            catch (Exception e) { CoopLog.Warn("照着对方开关治安档案出错: " + e.Message); }
+            finally { _recordApplying = false; }
+        }
+
+        private static void HostSendSecRecord()
+        {
+            var d = PlayerStore.Instance?.secData;
+            if (d == null || !CoopSession.IsConnected) return;
+            CoopSession.Send(new SecRecordMsg
+            {
+                CrimeTypes = new System.Collections.Generic.List<string>(d.crimeTypes ?? new System.Collections.Generic.List<string>()),
+                CrimeAmount = new System.Collections.Generic.List<int>(d.crimeAmount ?? new System.Collections.Generic.List<int>()),
+                CrimeAmountTotal = new System.Collections.Generic.List<int>(d.crimeAmountTotal ?? new System.Collections.Generic.List<int>()),
+                EvidenceLevel = d.evidenceLevel, RecommendedAction = d.recommendedAction, State = d.state,
+                CaseOfficer = d.assignedCaseOfficer ?? "None", Note = d.note ?? "",
+                Trackers = new[] { d.dirtyWaterTracker, d.mislabeledWaterTracker, d.badChemTrackerFraud, d.badChemTrackerEndangerment,
+                                   d.bribeTracker, d.badAmmoTracker, d.badAmmoTrackerLegal, d.endangermentItemTracker, 0 },
+            }, Delivery.Reliable);
+        }
+
+        private static void ClientApplySecRecord(SecRecordMsg m)
+        {
+            var d = PlayerStore.Instance?.secData;
+            if (d == null || !CoopWorld.ClientActive) return;
+            d.crimeTypes = m.CrimeTypes;
+            d.crimeAmount = m.CrimeAmount;
+            d.crimeAmountTotal = m.CrimeAmountTotal;
+            d.evidenceLevel = m.EvidenceLevel;
+            d.recommendedAction = m.RecommendedAction;
+            d.state = m.State;
+            d.assignedCaseOfficer = m.CaseOfficer;
+            d.note = m.Note;
+            if (m.Trackers.Length >= 8)
+            {
+                d.dirtyWaterTracker = m.Trackers[0]; d.mislabeledWaterTracker = m.Trackers[1];
+                d.badChemTrackerFraud = m.Trackers[2]; d.badChemTrackerEndangerment = m.Trackers[3];
+                d.bribeTracker = m.Trackers[4]; d.badAmmoTracker = m.Trackers[5];
+                d.badAmmoTrackerLegal = m.Trackers[6]; d.endangermentItemTracker = m.Trackers[7];
+            }
+            try { if (RecordOpen()) RecordUIManager.Instance.Init(); }
+            catch (Exception e) { CoopLog.Warn("刷新治安档案出错: " + e.Message); }
+        }
+
+        internal static void InitRecordSync()
+        {
+            CoopSession.On(MsgType.SecRecord, m => ClientApplySecRecord((SecRecordMsg)m));
         }
 
         // ═════════════ 磁带机 ═════════════
@@ -124,6 +231,7 @@ namespace ProbablyStolenTogether.Sync
                 case RequestKind.Cassette: RunCassetteOp((CassetteOp)req.A); return true;
                 case RequestKind.SharedPanel:
                     if (req.A == 1) ApplyCommissaryPanel(req.B != 0);
+                    else if (req.A == 2) ApplyRecordPanel(req.B != 0);
                     return true;
             }
             return false;
@@ -135,8 +243,12 @@ namespace ProbablyStolenTogether.Sync
             switch (m.Kind)
             {
                 case EventKind.Cassette: if (CoopWorld.ClientActive) RunCassetteOp((CassetteOp)m.A); return true;
-                case EventKind.SharedPanel: if (m.A == 1) ApplyCommissaryPanel(m.B != 0); return true;
+                case EventKind.SharedPanel:
+                    if (m.A == 1) ApplyCommissaryPanel(m.B != 0);
+                    else if (m.A == 2) ApplyRecordPanel(m.B != 0);
+                    return true;
                 case EventKind.CommissaryState: ClientApplyCommissaryState(m.A, m.B, m.S); return true;
+                case EventKind.Phone: PhoneSync.ClientEvent(m); return true;
             }
             return false;
         }
@@ -149,7 +261,7 @@ namespace ProbablyStolenTogether.Sync
     {
         private static bool Prefix()
         {
-            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Poster); return false; }
+            if (Gate.Client()) { StoreFlow.ClientClickPoster(); return false; }
             return true;
         }
     }
