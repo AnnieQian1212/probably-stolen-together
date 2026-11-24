@@ -859,7 +859,88 @@ namespace ProbablyStolenTogether.Debugging
             yield return Wait(() => !WinOpen(uid), 5f);
             Record("同步模式：客机关上，主机也关上", !WinOpen(uid), "");
             Config.SyncWindows.Set(syncWas);
+
+            // ── 机器：每台机器（窗口里有好几个格子的物品）里装的东西两边一样（以前机器里的格子没同步） ──
+            string hm = MachineSummary();
+            yield return ClientDo("machines");
+            Record("机器里的东西两边一样", LastReply?.S2 == hm, LastReply?.S2 == hm ? hm : $"\n      主机 {hm}\n      客机 {LastReply?.S2}");
+
+            // ── 治安档案：客机打开，主机也打开、内容一样；主机关上，客机跟着 ──
+            if (RecordUIManager.Instance != null)
+            {
+                yield return ClientDo("record", "open");
+                yield return Wait(RecordOpenNow, 5f);
+                Record("客机打开治安档案，主机也打开", RecordOpenNow(), "");
+                yield return Delay(1f);
+                yield return ClientDo("recordstate");
+                string hr = "open|" + RecordText();
+                Record("治安档案内容两边一样", LastReply?.S2 == hr, $"主机 {hr} / 客机 {LastReply?.S2}");
+                RecordUIManager.Instance.CloseUI();
+                yield return Delay(1.5f);
+                yield return ClientDo("recordstate");
+                Record("主机关上治安档案，客机也关上", (LastReply?.S2 ?? "").StartsWith("closed"), LastReply?.S2);
+            }
+            else Log("店里没有治安档案界面，跳过");
+
+            // ── 电话：客机打一个会接的号码，主机替它打，客机照着显示；客机挂断，两边都挂 ──
+            long number = AnswerableNumber();
+            if (number != 0 && PhoneUIManager.Instance != null)
+            {
+                yield return ClientDo("call", number.ToString());
+                yield return Wait(() => PhoneSync.IsTalking(PhoneUIManager.Instance), 8f);
+                Record("客机打电话，主机替它接通", PhoneSync.IsTalking(PhoneUIManager.Instance), $"号码 {number}");
+                yield return Delay(2.5f);
+                yield return ClientDo("phonestate");
+                Record("客机电话里照着显示这通电话", (LastReply?.S2 ?? "").StartsWith("call"), LastReply?.S2);
+                yield return ShotBoth("phone_call");
+                yield return ClientDo("hang");
+                yield return Wait(() => !PhoneSync.IsTalking(PhoneUIManager.Instance), 5f);
+                Record("客机挂断，主机也挂断", !PhoneSync.IsTalking(PhoneUIManager.Instance), "");
+                yield return ClientDo("phoneclose");
+                try { PhoneUIManager.Instance.CloseUI(); } catch { }
+            }
+            else Log("没有会接电话的号码，跳过电话测试");
+
             yield return Converge("店里的小东西测完两边一致", 15f);
+        }
+
+        /// <summary>每台机器（窗口里格子多于一个的物品）里装了几件东西，按 uniqueId 排好："blender#12:3 fridge#40:7"。</summary>
+        private static string MachineSummary()
+        {
+            var parts = new List<string>();
+            CoopWorld.ForEachItem((item, inv, r) =>
+            {
+                var contents = CoopWorld.ContentsOf(item);
+                if (contents.Count < 2) return;
+                int n = 0;
+                foreach (var c in contents) { try { n += c.childItems.Count; } catch { } }
+                parts.Add($"{item.identifier}#{item.uniqueId}:{contents.Count}/{n}");
+            });
+            parts.Sort(StringComparer.Ordinal);
+            return parts.Count == 0 ? "(没有机器)" : string.Join(" ", parts);
+        }
+
+        private static bool RecordOpenNow()
+        {
+            try { return RecordUIManager.Instance != null && RecordUIManager.Instance.UIPanel.activeSelf; } catch { return false; }
+        }
+
+        private static string RecordText()
+        {
+            var d = PlayerStore.Instance?.secData;
+            if (d == null) return "(没有档案)";
+            return $"证据{d.evidenceLevel} 行动{d.recommendedAction} 状态{d.state} 罪名{(d.crimeTypes == null ? 0 : d.crimeTypes.Count)} 警官{d.assignedCaseOfficer}";
+        }
+
+        private static long AnswerableNumber()
+        {
+            try
+            {
+                foreach (var k in PlayerStore.Instance.PhoneClientDict.Keys)
+                    if (PhoneUIManager.WillAnswerCall(k)) return k;
+            }
+            catch { }
+            return 0;
         }
 
         /// <summary>出门时游戏会藏起来的店铺窗口（展示柜、磁带机、文件、柜台……）是不是都还藏着。</summary>
@@ -978,7 +1059,7 @@ namespace ProbablyStolenTogether.Debugging
             // 先等主机把新一天的快照发出去（这时客机标记为未就绪），再等客机载入完成
             yield return Wait(() => StoreStation.Instance != null && StoreStation.Instance.dayCounter == day + 1 && !CoopWorld.RemoteWorldReady, 120f);
             yield return Wait(() => CoopWorld.HostActive, 180f);
-            Record("两人都准备后换日，客机载入新一天", StoreStation.Instance != null && StoreStation.Instance.dayCounter == day + 1 && CoopWorld.HostActive, Report());
+            Record("同意后换日，客机载入新一天", StoreStation.Instance != null && StoreStation.Instance.dayCounter == day + 1 && CoopWorld.HostActive, Report());
             yield return Delay(3f);
             yield return ClientDo("morning");
             string hostMorning = MorningInfo(), clientMorning = LastReply?.S2 ?? "(客机没回复)";
@@ -1285,6 +1366,20 @@ namespace ProbablyStolenTogether.Debugging
                     case "bedroll": UnityEngine.Object.FindObjectOfType<StoreBedroll>().OnClick(); break;
                     case "poster": StorePoster.Instance.OnClick(); break;
                     case "posterstate": extra = PosterState(); break;
+                    case "machines": extra = MachineSummary(); break;
+                    case "record":
+                        if (arg == "open") RecordUIManager.Instance.OpenUI(); else RecordUIManager.Instance.CloseUI();
+                        break;
+                    case "recordstate": extra = (RecordOpenNow() ? "open|" : "closed|") + RecordText(); break;
+                    case "call":
+                        PhoneUIManager.Instance.OpenUI();
+                        PhoneUIManager.Instance.AutoCall(long.Parse(arg));
+                        break;
+                    case "phonestate":
+                        extra = (PhoneSync.ClientMirroring ? "call" : "none") + "|" + (PhoneUIManager.Instance.currentPhoneClient?.GetLocalizedDisplayName() ?? "-");
+                        break;
+                    case "hang": PhoneUIManager.Instance.StopCall(); break;
+                    case "phoneclose": PhoneUIManager.Instance.CloseUI(); break;
                     case "cassette": PressCassette(arg); break;
                     case "cassettestate": extra = CassetteState(); break;
                     case "openwin":
