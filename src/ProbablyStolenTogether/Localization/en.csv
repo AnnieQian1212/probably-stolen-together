@@ -197,7 +197,7 @@ toast_world_failed,Couldn't load the host's shop
 # {0} who  {1} choice
 toast_choice_made,{0} chose: {1}
 # {0} who  {1} what
-toast_nego_click,{0}: {1}
+toast_nego_click,{0} {1}
 # {0} who
 toast_nego_owned,{0} is handling this deal
 toast_nego_owned_short,This deal isn't yours

@@ -197,7 +197,7 @@ toast_world_failed,载入主机的店失败
 # {0} 谁  {1} 选项
 toast_choice_made,{0} 选了：{1}
 # {0} 谁  {1} 点了什么
-toast_nego_click,{0}：{1}
+toast_nego_click,{0} {1}
 # {0} 谁
 toast_nego_owned,这一轮由 {0} 议价
 toast_nego_owned_short,这一轮不归你
