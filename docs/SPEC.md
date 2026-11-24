@@ -250,6 +250,7 @@
 | 59 | 对方打开的窗口（第 50 条：不显示） | 设置里加"两边同步打开窗口"（默认关）。开着：对方打开哪件物品的窗口，这边也打开；关着：不打开，在那件物品右上角画对方颜色的小方块。储物箱、背包、机器、箱子等有窗口的物品，报纸这类"使用"后弹出纸张的物品都算；纸张在同步模式下也只画方块（照着打开要"使用"物品，可能有副作用）（反馈第 3 条） | `ItemMouseDoubleClickHandler.OpenContentAction/OpenExamineAction`、`PixelWindow.Show/Hide`、`GameItem.ActivateSlotItem` |
 | 60 | （未提）磁带机、营养果海报、配给站交易界面 | 都同步（反馈第 4、5、11 条）：磁带机的按钮由主机执行再让客机照着按，音量各自调；海报掀开/放下跟着店铺状态走（后面是暗格）；配给站交易界面一方开关另一方跟着，买完把剩下的代币和库存发给客机 | `MachineCassettePlayer.On*ButtonPressed`、`StorePoster.OnClick`、`CommissaryUIManager.OpenUI/CloseUI`、`CommissaryData.BuyItem` |
 | 61 | 客机掉线：等待窗口带 60 秒倒计时和"不等了"按钮 | 窗口只写"xxx 掉线了"和"等待重连"，没有倒计时和按钮，关掉窗口就继续单人玩（反馈第 15 条） | `DisconnectFlow` |
+| 62 | 选背包：主机用游戏的窗口，客机弹出一个文字列表 | 两边都用游戏原版的选背包窗口，位置也和单人一样（用户 2026-11-23："选背包界面很奇怪，还是按照原版来"）。客机点了选项不在本地执行，改成发请求给主机，谁先选算谁的；主机打开地图后客机的窗口才关。窗口开着时左上角的联机信息先隐藏，免得挡住窗口标题 | `StoreResponse.ShowAfterhourResponse`、`EmporiumEntry.FindChoiceAction` |
 | 38 | 关店：任何一方都可以点，先到先得（第 24 条补充） | 两人都同意才关店（用户 2026-11-22 确认） | `StoreShutterButton.EndAndClose` → `PlayerStore.EndDay` |
 | 39 | 出门：选背包和目的地合成一次提议 | 拆成三步：出门投票 → 选背包（先选定的算）→ 目的地投票（用户 2026-11-22 确认） | `StoreDoor.Clicked`、`StoreResponse.ShowAfterhourResponse`、`MapUIManager.Travel` |
 | 37 | 按 F8 手动导出状态 | F8 和它的画面提示只在开发版里有，正式版不编译进去；自动导出在正式版里只写文件不显示（用户 2026-11-22 要求） | `COOP_DEV` 编译符号（Debug 配置定义） |

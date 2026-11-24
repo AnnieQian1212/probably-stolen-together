@@ -60,6 +60,17 @@ namespace ProbablyStolenTogether.UI
         /// <summary>对方（另一个玩家）的名字，带颜色。</summary>
         public static string Partner() => Who(CoopSession.LocalPlayerNumber == 1 ? 2 : 1);
 
+        private static bool GameChoiceWindowOpen()
+        {
+            try
+            {
+                var e = EmporiumEntry.Instance;
+                if (e == null) return false;
+                return (e.responseWindowClosable != null && e.responseWindowClosable.IsVisible()) || (e.responseWindow != null && e.responseWindow.IsVisible());
+            }
+            catch { return false; }
+        }
+
         /// <summary>IMGUI 备用按钮的缩放（只给 MainMenuButton 的后备方案用）。</summary>
         public static float UiScale => Mathf.Max(1f, Screen.height / 1080f);
 
@@ -88,7 +99,8 @@ namespace ProbablyStolenTogether.UI
             if (toast && _toast.Text.text != _toastText) _toast.Text.text = _toastText;
 
             string status = session ? StatusText() : null;
-            bool showStatus = status != null && !CoopPanel.IsOpen;
+            // 游戏的选择窗口（例如选背包）开在左上角，联机信息会挡住它的标题：开着时先隐藏
+            bool showStatus = status != null && !CoopPanel.IsOpen && !GameChoiceWindowOpen();
             _status.Rect.gameObject.SetActive(showStatus);
             if (showStatus && _status.Text.text != status) _status.Text.text = status;
 

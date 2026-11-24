@@ -173,7 +173,6 @@ toast_vote_rejected,{0} said no
 toast_vote_busy,Another proposal is still waiting
 
 # ── Going out ──
-backpack_title,Choose a backpack
 backpack_none,No backpack
 # {0} partner name  {1} backpack
 toast_backpack_chosen,{0} chose {1}

@@ -173,7 +173,6 @@ toast_vote_rejected,{0} 拒绝了
 toast_vote_busy,还有一个提议没回复
 
 # ── 出门 ──
-backpack_title,选背包
 backpack_none,不带背包
 # {0} 对方名字  {1} 背包
 toast_backpack_chosen,{0} 选了 {1}

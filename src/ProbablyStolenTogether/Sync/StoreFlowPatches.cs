@@ -1,3 +1,4 @@
+using System;
 using HarmonyLib;
 using ProbablyStolenTogether.Net;
 
@@ -477,7 +478,20 @@ namespace ProbablyStolenTogether.Sync
             return true;
         }
 
-        private static void Postfix() { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostMapClosed(); }
+        // 出发时游戏用 CloseUI(restoreStoreUI: false) 顺手关地图，那不是"回店"，不要告诉客机：
+        // 客机照着关地图会走"回到店里"的流程，把藏起来的店铺窗口又显示出来（反馈第 10 条，客机那边的截图）
+        private static void Postfix(bool restoreStoreUI, bool __runOriginal)
+        {
+            if (!__runOriginal || !restoreStoreUI) return;
+            if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostMapClosed();
+        }
+    }
+
+    // 客机选背包：点了游戏原版窗口里的选项，换成发请求（见 StoreFlow.ClientBackpackChoiceAction）
+    [HarmonyPatch(typeof(EmporiumEntry), nameof(EmporiumEntry.FindChoiceAction))]
+    internal static class Out_BackpackChoice
+    {
+        private static void Postfix(GameItem choiceItem, ref Action __result) => __result = StoreFlow.ClientBackpackChoiceAction(choiceItem, __result);
     }
 
     [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.Travel))]

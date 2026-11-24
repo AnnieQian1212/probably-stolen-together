@@ -696,15 +696,8 @@ namespace ProbablyStolenTogether.Debugging
             yield return ShotBoth("go_out_vote");
             yield return Delay(3f);
             yield return ShotBoth("backpack");
-            var bpWin = EmporiumEntry.Instance.responseWindowClosable;
-            bool centered = false;
-            try
-            {
-                var c = bpWin.rectTransform.position;
-                centered = bpWin.IsVisible() && Mathf.Abs(c.x - Screen.width / 2f) < Screen.width * 0.3f;
-            }
-            catch { }
-            Record("主机的选背包窗口在屏幕中间附近", centered, bpWin != null ? $"位置 {bpWin.rectTransform.position}，屏幕 {Screen.width}x{Screen.height}" : "-");
+            yield return ClientDo("backpackwin");
+            Record("两边都弹出游戏原版的选背包窗口", BackpackWindowOpen() && LastReply?.S2 == "open", $"主机 {BackpackWindowOpen()} / 客机 {LastReply?.S2}");
             yield return ClientDo("pick", "0");
             Record("客机选背包", (LastReply?.S ?? "").StartsWith("ok"), LastReply?.S ?? "");
             yield return Wait(MapOpen, 15f);
@@ -719,6 +712,8 @@ namespace ProbablyStolenTogether.Debugging
             Record("主机提议去配给站、客机同意后两边都到达", MapUIManager.Instance?.Current?.Id == AfterhourLocation.COMMISSARY, MapUIManager.Instance?.Current?.Id ?? "-");
             yield return Delay(4f);
             yield return ShotBoth("commissary");
+            yield return ClientDo("storewin");
+            Record("到配给站后两边的店铺窗口都藏着", StoreWindowsHidden(out string hs1) && LastReply?.S2 == "hidden", $"主机 {hs1} / 客机 {LastReply?.S2}");
             yield return Converge("到达配给站后两边一致", 15f);
 
             CommissaryUIManager.Instance.OpenUI();
@@ -752,7 +747,8 @@ namespace ProbablyStolenTogether.Debugging
                 Record("客机提议去垃圾场、投票后两边都到达", MapUIManager.Instance?.Current?.Id == AfterhourLocation.DUMPING_GROUND, MapUIManager.Instance?.Current?.Id ?? "-");
                 yield return Delay(4f);
                 yield return ShotBoth("dumping_ground");
-                Record("到垃圾场后主机的店铺窗口都还藏着", StoreWindowsHidden(out string shown), shown);
+                yield return ClientDo("storewin");
+                Record("到垃圾场后两边的店铺窗口都藏着", StoreWindowsHidden(out string shown) && LastReply?.S2 == "hidden", $"主机 {shown} / 客机 {LastReply?.S2}");
                 yield return Converge("到达垃圾场后两边一致", 15f);
                 yield return ClientDo("return");
                 yield return Wait(() => !MapOpen() && !(MapUIManager.Instance != null && MapUIManager.Instance.IsOutside), 20f);
@@ -844,6 +840,11 @@ namespace ProbablyStolenTogether.Debugging
             Check("trash", e.trashInvWindow);
             shown = list.Count == 0 ? "都藏着" : "露出来的：" + string.Join(", ", list);
             return list.Count == 0;
+        }
+
+        private static bool BackpackWindowOpen()
+        {
+            try { return EmporiumEntry.Instance.responseWindowClosable.IsVisible(); } catch { return false; }
         }
 
         private static string PosterState() => StorePoster.Instance == null ? "none" : (StorePoster.Instance.isPulled ? "pulled" : "down");
@@ -1261,7 +1262,18 @@ namespace ProbablyStolenTogether.Debugging
                             result = "ok（确认了后仓提示）";
                         }
                         break;
-                    case "pick": result = UI.ChoiceWindow.TestPick(int.Parse(arg)); break;
+                    case "pick":
+                        {
+                            // 点游戏原版选背包窗口里的第 arg 个选项
+                            var ee = EmporiumEntry.Instance;
+                            int idx = int.Parse(arg);
+                            if (ee.choices == null || idx >= ee.choices.Count) { result = "没有这个选项（选项 " + (ee.choices?.Count ?? 0) + " 个）"; break; }
+                            ee.FindChoiceAction(ee.choices[idx].Item1)?.Invoke();
+                            result = "ok " + arg;
+                            break;
+                        }
+                    case "backpackwin": extra = BackpackWindowOpen() ? "open" : "closed"; break;
+                    case "storewin": extra = StoreWindowsHidden(out string sw) ? "hidden" : sw; break;
                     case "travel": MapUIManager.Instance.Travel(AfterhourLocation.Get(arg)); break;
                     case "return": MapUIManager.Instance.Return(); break;
                     default: result = "不认识的命令 " + cmd; break;

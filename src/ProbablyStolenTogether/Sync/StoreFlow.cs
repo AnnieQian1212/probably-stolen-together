@@ -813,20 +813,18 @@ namespace ProbablyStolenTogether.Sync
                             UI.Overlay.Toast(L.T("toast_night_running"), 6f);
                             break;
                         case DayFlowOp.BackpackChoose:
-                            UI.ChoiceWindow.Show(L.T("backpack_title"), m.Options, m.OptionLabels, id =>
-                            {
-                                int.TryParse(id, out int itemId);
-                                CoopWorld.SendRequest(RequestKind.Backpack, a: itemId);
-                            });
+                            ClientShowBackpackChoice();
                             break;
                         case DayFlowOp.MapOpen:
-                            UI.ChoiceWindow.Close();
+                            ClientHideBackpackChoice();
                             if (!string.IsNullOrEmpty(m.S)) UI.Overlay.Toast(L.T("toast_backpack_chosen", UI.Overlay.Partner(), m.S), 3f);
                             MapUIManager.Instance?.OpenUI();
                             break;
                         case DayFlowOp.MapClose:
-                            UI.ChoiceWindow.Close();
-                            MapUIManager.Instance?.CloseUI();
+                            ClientHideBackpackChoice();
+                            // 已经在外面或者正在出发：不是"回店"，不要照做（照做会把藏起来的店铺窗口又显示出来）
+                            var mapNow = MapUIManager.Instance;
+                            if (mapNow != null && !mapNow.IsOutside && !mapNow.IsInTransit) mapNow.CloseUI();
                             break;
                         case DayFlowOp.Traveled:
                             var loc = AfterhourLocation.Get(m.S);
@@ -870,12 +868,6 @@ namespace ProbablyStolenTogether.Sync
         internal static void HostBackpackChoiceShown()
         {
             _choosingBackpack = true;
-            // 联机时出门往往是对方发起的，主机没点店门，游戏的选背包窗口就开在左上角（还被左上角的联机信息挡住标题），很容易看漏。
-            // 联机时把它挪到屏幕中间（用户 2026-11-23 反馈"同意后没选背包"）
-            if (CoopSession.IsConnected)
-            {
-                try { EmporiumEntry.Instance?.responseWindowClosable?.Center(); } catch (Exception e) { CoopLog.Warn("选背包窗口挪到中间失败: " + e.Message); }
-            }
             if (!CoopWorld.HostActive) return;
             var msg = new DayFlowMsg { Op = DayFlowOp.BackpackChoose };
             msg.Options.Add("0");
@@ -927,7 +919,50 @@ namespace ProbablyStolenTogether.Sync
 
         private static void HostCloseMap()
         {
-            using (CoopWorld.Apply()) MapUIManager.Instance?.CloseUI();
+            var map = MapUIManager.Instance;
+            // 已经出发或在外面时客机发来的"关地图"不算回店（关地图会把店铺窗口重新显示出来）
+            if (map == null || map.IsOutside || map.IsInTransit) return;
+            using (CoopWorld.Apply()) map.CloseUI();
+        }
+
+        // ───── 客机：选背包用游戏原版的窗口（用户 2026-11-23："还是按照原版来"） ─────
+        // 客机自己调用一次游戏的 ShowAfterhourResponse，弹出和单人一样的选背包窗口；
+        // 点了哪个选项不在本地执行，而是换成"选这个背包"的请求发给主机，主机打开地图后客机这边的窗口才关。
+
+        private static bool _clientChoosingBackpack;
+
+        private static void ClientShowBackpackChoice()
+        {
+            _clientChoosingBackpack = true;
+            try { StoreResponse.ShowAfterhourResponse(); }
+            catch (Exception e) { CoopLog.Warn("客机弹出选背包窗口出错: " + e.Message); }
+        }
+
+        private static void ClientHideBackpackChoice()
+        {
+            if (!_clientChoosingBackpack) return;
+            _clientChoosingBackpack = false;
+            try { EmporiumEntry.Instance?.HideResponseWindow(); } catch { }
+        }
+
+        /// <summary>
+        /// 补丁：游戏找"点了这个选项要做什么"时，客机正在选背包的话换成发请求。
+        /// 选项顺序和游戏一样：第 0 个是"不带背包"，后面按 GetAllOwnedItemsByTag 的顺序是各个背包（两边物品 id 一样）。
+        /// </summary>
+        internal static Action ClientBackpackChoiceAction(GameItem choiceItem, Action original)
+        {
+            if (!_clientChoosingBackpack || !CoopWorld.ClientActive || CoopWorld.Applying || choiceItem == null) return original;
+            var e = EmporiumEntry.Instance;
+            int index = e?.choices?.FindIndex(c => c.Item1 == choiceItem) ?? -1;
+            if (index < 0) return original;
+            int itemId = 0;
+            if (index > 0)
+            {
+                var bps = e.GetAllOwnedItemsByTag("BACKPACK_TAG");
+                if (index - 1 >= bps.Count) return original;
+                itemId = bps[index - 1].uniqueId;
+            }
+            return () => CoopWorld.SendRequest(RequestKind.Backpack, a: itemId);
         }
 
         internal static void HostProposeTravel(int player, string locationId)
