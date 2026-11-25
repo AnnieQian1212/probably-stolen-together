@@ -771,7 +771,9 @@ namespace ProbablyStolenTogether.Debugging
             // 再出门一次：客机发起去垃圾场（用户看到店里的东西叠在外面画面上的那次）
             yield return ClientDo("door");
             yield return Delay(3.5f);
-            yield return ClientDo("pick", "0");
+            // 这次带背包（有的话）：外出时的口袋、背包格以前没同步，客机看不到背包，拾荒的东西也放不进去
+            var ee2 = EmporiumEntry.Instance;
+            yield return ClientDo("pick", ee2.choices != null && ee2.choices.Count > 1 ? "1" : "0");
             yield return Wait(MapOpen, 15f);
             yield return Delay(1.5f);
             var dump = AfterhourLocation.Get(AfterhourLocation.DUMPING_GROUND);
@@ -784,12 +786,29 @@ namespace ProbablyStolenTogether.Debugging
                 yield return ShotBoth("dumping_ground");
                 yield return ClientDo("storewin");
                 Record("到垃圾场后两边的店铺窗口都藏着", StoreWindowsHidden(out string shown) && LastReply?.S2 == "hidden", $"主机 {shown} / 客机 {LastReply?.S2}");
+                string hp = PocketSummary();
+                yield return ClientDo("pockets");
+                Record("外出时两边的口袋和背包一样", LastReply?.S2 == hp, $"主机 {hp} / 客机 {LastReply?.S2}");
+                yield return ClientDo("scavenge");
+                yield return Wait(() => EmporiumEntry.Instance.afterhourInventory.childItems.Count > 0, 10f);
+                yield return Delay(2f);
+                yield return ClientDo("grabscav");
+                string g = LastReply?.S ?? "";
+                if (g.StartsWith("uid="))
+                {
+                    int sid = int.Parse(g.Substring(4).Split('|')[0]);
+                    yield return Wait(() => CoopWorld.FindItem(sid)?.parentInventory != EmporiumEntry.Instance.afterhourInventory, 6f);
+                    var moved = CoopWorld.FindItem(sid);
+                    Record("客机把拾荒捡到的东西放进口袋或背包，主机那边也挪了", moved != null && moved.parentInventory != EmporiumEntry.Instance.afterhourInventory, $"{g} → 主机 {CoopWorld.RefOf(moved?.parentInventory)}");
+                }
+                else Log("拾荒没捡到能放的东西，跳过：" + g);
                 yield return Converge("到达垃圾场后两边一致", 15f);
                 yield return ClientDo("return");
                 yield return Delay(1.2f);
                 yield return Shot("return_vote");
                 Record("客机在外面提议回店，主机的投票窗口在最上层", Votes.DevDialogOnTop(), Votes.DevDialogInfo());
                 yield return Wait(() => !MapOpen() && !(MapUIManager.Instance != null && MapUIManager.Instance.IsOutside), 20f);
+                Record("从垃圾场回到店里（地上留着东西也能回）", !(MapUIManager.Instance != null && MapUIManager.Instance.IsOutside), MapUIManager.Instance?.Current?.Id ?? "店里");
                 yield return Delay(4f);
                 yield return Converge("从垃圾场回店后两边一致", 20f);
             }
@@ -883,6 +902,35 @@ namespace ProbablyStolenTogether.Debugging
             else Log("店里没有治安档案界面，跳过");
 
             // ── 电话：客机打一个会接的号码，主机替它打，客机照着显示；客机挂断，两边都挂 ──
+            // ── Wild 的网络升级页面：主机打开，客机也打开；主机关上，客机跟着 ──
+            WildNetworkUI.Open();
+            yield return Delay(1.5f);
+            yield return ClientDo("wildstate");
+            Record("主机打开网络升级页面，客机也打开", LastReply?.S2 == "open", LastReply?.S2);
+            yield return ShotBoth("wild_network");
+            WildNetworkUI.Close();
+            yield return Delay(1.5f);
+            yield return ClientDo("wildstate");
+            Record("主机关上网络升级页面，客机也关上", LastReply?.S2 == "closed", LastReply?.S2);
+
+            // ── 储物箱标签：客机切标签，主机同一个窗口跟着切 ──
+            var tabItem = TabTestItem();
+            if (tabItem != null)
+            {
+                Config.SyncWindows.Set(true);
+                yield return ClientDo("openwin", tabItem.uniqueId.ToString());
+                yield return Wait(() => WinOpen(tabItem.uniqueId), 5f);
+                var tabs = MachineSync.TabsOf(tabItem)[0];
+                int target = tabs.selected == 1 ? 0 : 1;
+                yield return ClientDo("tab", $"{tabItem.uniqueId},{target}");
+                yield return Wait(() => tabs.selected == target, 5f);
+                Record("客机切储物箱标签，主机跟着切", tabs.selected == target, $"{tabItem.identifier} 第 {tabs.selected} 页");
+                yield return ClientDo("closewin", tabItem.uniqueId.ToString());
+                yield return Wait(() => !WinOpen(tabItem.uniqueId), 5f);
+                Config.SyncWindows.Set(syncWas);
+            }
+            else Log("店里没有带标签的储物箱，跳过标签测试");
+
             long number = AnswerableNumber();
             if (number != 0 && PhoneUIManager.Instance != null)
             {
@@ -918,6 +966,39 @@ namespace ProbablyStolenTogether.Debugging
             });
             parts.Sort(StringComparer.Ordinal);
             return parts.Count == 0 ? "(没有机器)" : string.Join(" ", parts);
+        }
+
+        /// <summary>外出时的左口袋、背包格、右口袋各放着什么，背包里装了几件。</summary>
+        private static string PocketSummary()
+        {
+            var e = EmporiumEntry.Instance;
+            string One(string name, GameInventory inv)
+            {
+                try
+                {
+                    var items = inv?.childItems;
+                    if (items == null || items.Count == 0) return name + ":-";
+                    var it = items[0];
+                    int inside = 0;
+                    foreach (var c in CoopWorld.ContentsOf(it)) inside += c.childItems.Count;
+                    return $"{name}:{it.identifier}#{it.uniqueId}/{inside}";
+                }
+                catch { return name + ":?"; }
+            }
+            return One("左", e.afterhourPocketSlotInvLeft) + " " + One("背包", e.afterhourPocketSlotInvBackpack) + " " + One("右", e.afterhourPocketSlotInvRight);
+        }
+
+        /// <summary>有标签（至少两页）的物品，用来测切标签。</summary>
+        private static GameItem TabTestItem()
+        {
+            GameItem found = null;
+            CoopWorld.ForEachItem((item, inv, r) =>
+            {
+                if (found != null || !(item is GameItemElement)) return;
+                var t = MachineSync.TabsOf(item);
+                if (t.Count > 0 && t[0].count >= 2) found = item;
+            });
+            return found;
         }
 
         private static bool RecordOpenNow()
@@ -1367,6 +1448,35 @@ namespace ProbablyStolenTogether.Debugging
                     case "poster": StorePoster.Instance.OnClick(); break;
                     case "posterstate": extra = PosterState(); break;
                     case "machines": extra = MachineSummary(); break;
+                    case "wildstate": extra = WildNetworkUI.IsOpen ? "open" : "closed"; break;
+                    case "pockets": extra = PocketSummary(); break;
+                    case "scavenge": ScavHelper.ScavengeDumpingGrounds(); break;
+                    case "grabscav":
+                        {
+                            // 拿地上第一件东西，按游戏放东西的方式（SlotMarker.TryAcceptOnce）放进背包，没有背包就放口袋
+                            var e2 = EmporiumEntry.Instance;
+                            var ground = e2.afterhourInventory.childItems;
+                            if (ground.Count == 0) { result = "地上没有东西"; break; }
+                            var pick = ground[0];
+                            var targets = new List<GameInventory>();
+                            var bag = e2.afterhourPocketSlotInvBackpack.childItems.Count > 0 ? e2.afterhourPocketSlotInvBackpack.childItems[0] : null;
+                            if (bag != null) targets.AddRange(CoopWorld.ContentsOf(bag));
+                            targets.Add(e2.afterhourPocketSlotInvLeft);
+                            targets.Add(e2.afterhourPocketSlotInvRight);
+                            SlotMarker marker = null;
+                            foreach (var t in targets) { marker = t?.TryFindOneValidInventorySlot(pick); if (marker != null) break; }
+                            if (marker == null) { result = "没地方放 " + pick.identifier; break; }
+                            marker.TryAcceptOnce(-1);
+                            result = $"uid={pick.uniqueId}|{pick.identifier}→{CoopWorld.RefOf(marker.inventory)}";
+                            break;
+                        }
+                    case "tab":
+                        {
+                            var p2 = arg.Split(',');
+                            var it = CoopWorld.FindItem(int.Parse(p2[0]));
+                            MachineSync.TabsOf(it)[0].Select(int.Parse(p2[1]), notify: true);
+                            break;
+                        }
                     case "record":
                         if (arg == "open") RecordUIManager.Instance.OpenUI(); else RecordUIManager.Instance.CloseUI();
                         break;
@@ -1416,7 +1526,15 @@ namespace ProbablyStolenTogether.Debugging
                     case "backpackwin": extra = BackpackWindowOpen() ? "open" : "closed"; break;
                     case "storewin": extra = StoreWindowsHidden(out string sw) ? "hidden" : sw; break;
                     case "travel": MapUIManager.Instance.Travel(AfterhourLocation.Get(arg)); break;
-                    case "return": MapUIManager.Instance.Return(); break;
+                    case "return":
+                        MapUIManager.Instance.Return();
+                        // 地上还有东西：本机弹出"确定离开吗"，测试里点确定（之后才发起投票）
+                        if (GenericConfirmationUIManager.Instance != null && GenericConfirmationUIManager.Instance.panel.activeSelf)
+                        {
+                            GenericConfirmationUIManager.Instance.ConfirmButtonPressed();
+                            result = "ok（确认了地上的东西）";
+                        }
+                        break;
                     default: result = "不认识的命令 " + cmd; break;
                 }
             }

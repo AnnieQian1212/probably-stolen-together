@@ -136,6 +136,104 @@ namespace ProbablyStolenTogether.Sync
             catch (Exception e) { CoopLog.Warn("刷新治安档案出错: " + e.Message); }
         }
 
+        // ═════════════ Wild 的网络升级页面（用户说的"王哥的升级页面"） ═════════════
+        // 这个页面是在对话、电话的结尾打开的，对话的效果只在主机上执行，所以以前只有主机会打开。
+        // 现在一方打开/关上，另一方跟着；客机在页面里买升级改成请主机买，买完把这个升级的状态和人情值发回来。
+
+        private static bool _wildWasOpen, _wildApplying;
+        private static readonly System.Reflection.FieldInfo WildSelected = AccessTools.Field(typeof(WildNetworkUI), "selectedId");
+        private static readonly System.Reflection.MethodInfo WildUse = AccessTools.Method(typeof(WildNetworkUI), "OnUseClicked");
+
+        internal static void UpdateWildPanel()
+        {
+            bool open;
+            try { open = WildNetworkUI.IsOpen; } catch { return; }
+            if (open == _wildWasOpen) return;
+            _wildWasOpen = open;
+            if (_wildApplying || !CoopSession.IsConnected || !(CoopWorld.HostActive || CoopWorld.ClientActive)) return;
+            if (CoopSession.IsHost)
+            {
+                if (open) HostSendWild("");
+                CoopWorld.SendEvent(EventKind.SharedPanel, a: 3, b: open ? 1 : 0);
+            }
+            else CoopWorld.SendRequest(RequestKind.SharedPanel, a: 3, b: open ? 1 : 0);
+        }
+
+        private static void ApplyWildPanel(bool open)
+        {
+            bool now;
+            try { now = WildNetworkUI.IsOpen; } catch { return; }
+            if (now == open) return;
+            if (open && CoopSession.IsHost) HostSendWild("");
+            _wildApplying = true;
+            try
+            {
+                using (CoopWorld.Apply())
+                {
+                    if (open) WildNetworkUI.Open(); else WildNetworkUI.Close();
+                }
+                _wildWasOpen = WildNetworkUI.IsOpen;
+            }
+            catch (Exception e) { CoopLog.Warn("照着对方开关网络升级页面出错: " + e.Message); }
+            finally { _wildApplying = false; }
+        }
+
+        /// <summary>客机点了"使用/购买"：请主机买（返回 true = 已经转给主机，本机不执行）。</summary>
+        internal static bool ClientWildBuy()
+        {
+            if (!Gate.Client()) return false;
+            string id = WildSelected?.GetValue(null) as string;
+            if (!string.IsNullOrEmpty(id)) CoopWorld.SendRequest(RequestKind.WildBuy, s: id);
+            return true;
+        }
+
+        private static void HostWildBuy(string id)
+        {
+            if (string.IsNullOrEmpty(id) || WildSelected == null || WildUse == null) return;
+            try
+            {
+                using (CoopWorld.Apply())
+                {
+                    WildSelected.SetValue(null, id);
+                    WildUse.Invoke(null, null);
+                }
+                CoopLog.Info($"替 P2 买网络升级 {id}");
+            }
+            catch (Exception e) { CoopLog.Error($"替 P2 买网络升级 {id} 出错: {e}"); }
+            HostSendWild(id);
+        }
+
+        internal static void HostSendWildSelected() => HostSendWild(WildSelected?.GetValue(null) as string ?? "");
+
+        /// <summary>主机：把一个升级的状态（id 为空时只发人情值）发给客机。</summary>
+        internal static void HostSendWild(string id)
+        {
+            if (!CoopWorld.HostActive) return;
+            var s = PlayerStore.Instance;
+            if (s == null) return;
+            int state = 0, cooldown = 0;
+            if (!string.IsNullOrEmpty(id) && s.networkUpgrade != null && s.networkUpgrade.TryGetValue(id, out var u) && u != null)
+            {
+                state = u.state;
+                cooldown = u.cooldownCurrent;
+            }
+            CoopWorld.SendEvent(EventKind.WildState, a: state, b: cooldown, s: id ?? "", s2: s.wildFavor.ToString());
+        }
+
+        private static void ClientApplyWild(EventMsg m)
+        {
+            var s = PlayerStore.Instance;
+            if (s == null || !CoopWorld.ClientActive) return;
+            if (int.TryParse(m.S2, out int favor)) s.wildFavor = favor;
+            if (!string.IsNullOrEmpty(m.S) && s.networkUpgrade != null && s.networkUpgrade.TryGetValue(m.S, out var u) && u != null)
+            {
+                // 只改状态，不调用 Unlock（它的效果在主机上已经执行过，结果会通过物品、店铺状态同步过来）
+                u.state = m.A;
+                u.cooldownCurrent = m.B;
+            }
+            try { if (WildNetworkUI.IsOpen) WildNetworkUI.RefreshAll(); } catch { }
+        }
+
         internal static void InitRecordSync()
         {
             CoopSession.On(MsgType.SecRecord, m => ClientApplySecRecord((SecRecordMsg)m));
@@ -232,7 +330,9 @@ namespace ProbablyStolenTogether.Sync
                 case RequestKind.SharedPanel:
                     if (req.A == 1) ApplyCommissaryPanel(req.B != 0);
                     else if (req.A == 2) ApplyRecordPanel(req.B != 0);
+                    else if (req.A == 3) ApplyWildPanel(req.B != 0);
                     return true;
+                case RequestKind.WildBuy: HostWildBuy(req.S); return true;
             }
             return false;
         }
@@ -246,7 +346,9 @@ namespace ProbablyStolenTogether.Sync
                 case EventKind.SharedPanel:
                     if (m.A == 1) ApplyCommissaryPanel(m.B != 0);
                     else if (m.A == 2) ApplyRecordPanel(m.B != 0);
+                    else if (m.A == 3) ApplyWildPanel(m.B != 0);
                     return true;
+                case EventKind.WildState: ClientApplyWild(m); return true;
                 case EventKind.CommissaryState: ClientApplyCommissaryState(m.A, m.B, m.S); return true;
                 case EventKind.Phone: PhoneSync.ClientEvent(m); return true;
             }
@@ -263,6 +365,18 @@ namespace ProbablyStolenTogether.Sync
         {
             if (Gate.Client()) { StoreFlow.ClientClickPoster(); return false; }
             return true;
+        }
+    }
+
+    // Wild 的网络升级页面里的"使用/购买"：客机请主机买；主机自己买完把状态发给客机
+    [HarmonyPatch(typeof(WildNetworkUI), "OnUseClicked")]
+    internal static class Extra_WildBuy
+    {
+        private static bool Prefix() => !StoreFlow.ClientWildBuy();
+
+        private static void Postfix(bool __runOriginal)
+        {
+            if (__runOriginal && Gate.Host()) StoreFlow.HostSendWildSelected();
         }
     }
 

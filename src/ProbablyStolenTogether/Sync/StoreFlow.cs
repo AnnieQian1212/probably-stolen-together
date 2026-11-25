@@ -42,6 +42,7 @@ namespace ProbablyStolenTogether.Sync
             if (CoopWorld.HostActive) HostBroadcastState();
             if (CoopWorld.ClientActive) { ClientRefreshTablet(); ClientAimUpdate(); }
             UpdateRecordPanel();
+            UpdateWildPanel();
             // 兜底：到达/离开那段 10 秒还没结束（不该发生），也要恢复，免得客机之后的拖放都不发给主机
             if (_travelApplyHeld && Time.unscaledTime - _travelApplyAt > 10f) ClientTravelApplyEnd();
             if (_mirroringTravel && !_travelApplyHeld && Time.unscaledTime - _mirroringSince > 10f) _mirroringTravel = false;
@@ -1103,9 +1104,17 @@ namespace ProbablyStolenTogether.Sync
             if (CoopWorld.HostActive && loc != null) CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.Traveled, S = loc.Id }, Delivery.Reliable);
         }
 
+        /// <summary>点回店的人已经确认过（地上有东西时的提示）：发起回店投票。</summary>
+        internal static void ProposeReturnConfirmed()
+        {
+            if (Gate.Client()) CoopWorld.SendRequest(RequestKind.ReturnToStore);
+            else if (Gate.Host()) HostProposeReturn(1);
+        }
+
         internal static void HostProposeReturn(int player)
         {
-            Votes.HostPropose(VoteKind.ReturnToStore, player, "", "", () => MapUIManager.Instance?.Return());
+            // 发起的人已经确认过地上的东西，通过后直接回店，不再弹确认框
+            Votes.HostPropose(VoteKind.ReturnToStore, player, "", "", () => MapUIManager.Instance?.ReturnNow());
         }
 
         internal static void HostReturned()

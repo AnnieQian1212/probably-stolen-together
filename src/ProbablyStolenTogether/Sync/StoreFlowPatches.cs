@@ -546,11 +546,20 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.Return))]
     internal static class Out_Return
     {
-        private static bool Prefix()
+        private static bool Prefix(MapUIManager __instance)
         {
-            if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.ReturnToStore); return false; }
-            if (Gate.Host()) { StoreFlow.HostProposeReturn(1); return false; }
-            return true;
+            if (!Gate.Client() && !Gate.Host()) return true;
+            // 地上还有东西时原版会弹"东西会留在地上，确定离开吗"：让点回店的人自己先看到并确认，确认后才发起回店投票。
+            // 以前确认框弹在执行回店的主机那边，客机发起时主机没注意就一直卡在外面
+            if (__instance.Current != null && EmporiumEntry.Instance != null && EmporiumEntry.Instance.afterhourInventory.childItems.Count > 0)
+            {
+                string body = null;
+                try { body = __instance.Current.GetLeaveWarning(); } catch { }
+                __instance.CheckItemLeftOnGround(StoreFlow.ProposeReturnConfirmed, body);
+                return false;
+            }
+            StoreFlow.ProposeReturnConfirmed();
+            return false;
         }
     }
 

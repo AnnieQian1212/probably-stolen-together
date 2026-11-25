@@ -68,6 +68,41 @@ namespace ProbablyStolenTogether.Sync
             }
         }
 
+        /// <summary>物品窗口里所有的标签组（加了扩展包的储物箱、自动屠宰机等），按固定顺序。</summary>
+        internal static List<MachineryTabs> TabsOf(GameItem item)
+        {
+            var list = new List<MachineryTabs>();
+            PixelElement root;
+            try { root = item?.contentWindow?.childElement; }
+            catch { return list; }
+            CollectTabs(root, list, 0);
+            return list;
+        }
+
+        private static void CollectTabs(PixelElement e, List<MachineryTabs> list, int depth)
+        {
+            if (e == null || depth > 16) return;
+            switch (e)
+            {
+                case MachineryTabs tabs:
+                    list.Add(tabs);
+                    for (int i = 0; i < tabs.count; i++) CollectTabs(tabs.GetPage(i), list, depth + 1);
+                    return;
+                case MachineryPanelRow row:
+                    foreach (var p in row.Panels) CollectTabs(p, list, depth + 1);
+                    return;
+                case MachineryPanel panel:
+                    CollectTabs(panel.content, list, depth + 1);
+                    return;
+                case MachineryIntake intake:
+                    CollectTabs(intake.content, list, depth + 1);
+                    return;
+                case MachineryStack stack:
+                    foreach (var c in stack.elements) CollectTabs(c, list, depth + 1);
+                    return;
+            }
+        }
+
         private struct Located { public int MachineId; public int Index; }
 
         // 拖滑块时每帧都要找一次，记住找过的控件

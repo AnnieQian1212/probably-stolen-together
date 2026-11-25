@@ -116,7 +116,11 @@ namespace ProbablyStolenTogether.Sync
 
         // 固定格子的编号（InvRef.Kind）
         public const byte InvMain = 1, InvBack = 2, InvFront = 3, InvShowcase = 4, InvTrash = 5, InvHidden = 6,
-            InvAfterhour = 7, InvSold = 8, InvHireling = 9, InvVendingMachine = 10, InvVendingFountain = 11, InvCassette = 12;
+            InvAfterhour = 7, InvSold = 8, InvHireling = 9, InvVendingMachine = 10, InvVendingFountain = 11, InvCassette = 12,
+            // 2026-11-24 补上：外出时的左口袋、背包格、右口袋（以前没同步，客机看不到背包、拾荒的东西拖不进去），
+            // 博士那里摆后仓东西的柜台格，还有店里几个漏掉的格子
+            InvPocketLeft = 13, InvPocketBackpack = 14, InvPocketRight = 15, InvBackCounter = 16, InvDoc = 17,
+            InvDrain = 18, InvFaucet = 19, InvBazarLeft = 20, InvTrashcan = 21;
 
         public static IEnumerable<(InvRef, GameInventory)> FixedInventories()
         {
@@ -134,6 +138,15 @@ namespace ProbablyStolenTogether.Sync
             yield return (new InvRef(InvVendingMachine), e.vendingMachineElement);
             yield return (new InvRef(InvVendingFountain), e.vendingFountainElement);
             yield return (new InvRef(InvCassette), e.cassettePlayerElement);
+            yield return (new InvRef(InvPocketLeft), e.afterhourPocketSlotInvLeft);
+            yield return (new InvRef(InvPocketBackpack), e.afterhourPocketSlotInvBackpack);
+            yield return (new InvRef(InvPocketRight), e.afterhourPocketSlotInvRight);
+            yield return (new InvRef(InvBackCounter), e.backInvinvElementCounter);
+            yield return (new InvRef(InvDoc), e.docInvElement);
+            yield return (new InvRef(InvDrain), e.drainInvElement);
+            yield return (new InvRef(InvFaucet), e.faucetElement);
+            yield return (new InvRef(InvBazarLeft), e.bazarLeftinvElement);
+            yield return (new InvRef(InvTrashcan), e.trashcanInvElement);
         }
 
         /// <summary>

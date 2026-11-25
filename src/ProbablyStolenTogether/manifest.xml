@@ -3,7 +3,7 @@
   <ID>probably_stolen_together</ID>
   <Name>Probably Stolen Together</Name>
   <Author>AnnieQian1212</Author>
-  <ModVersion>0.1.2</ModVersion>
+  <ModVersion>0.1.3</ModVersion>
   <Description>两人联机一起经营当铺（Steam 好友房间）。Two-player online co-op through Steam friends rooms.</Description>
   <GameVersions>
     <Version>0.46D</Version>

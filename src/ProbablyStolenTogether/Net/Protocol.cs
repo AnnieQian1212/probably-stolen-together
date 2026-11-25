@@ -10,7 +10,7 @@ namespace ProbablyStolenTogether.Net
     /// </summary>
     public static class Protocol
     {
-        public const int Version = 6;
+        public const int Version = 7;
 
         /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
         public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
@@ -50,6 +50,7 @@ namespace ProbablyStolenTogether.Net
                 case MsgType.HostWait: return new HostWaitMsg();
                 case MsgType.WindowMove: return new WindowMoveMsg();
                 case MsgType.PhoneLine: return new PhoneLineMsg();
+                case MsgType.WindowTab: return new WindowTabMsg();
                 case MsgType.SecRecord: return new SecRecordMsg();
                 default: return null;
             }
@@ -105,6 +106,7 @@ namespace ProbablyStolenTogether.Net
         WindowMark = 80,     // 双向：打开/关闭了哪件物品的窗口
         Appraised = 81,      // 双向：谁鉴定过哪件物品
         WindowMove = 82,     // 双向：把哪件物品的窗口拖到了哪里
+        WindowTab = 83,      // 双向：物品窗口里切到了第几个标签（加了扩展包的储物箱）
 
         // 调试和断线
         Checksum = 90,       // 双向：关键状态校验值
@@ -608,6 +610,7 @@ namespace ProbablyStolenTogether.Net
         PhoneAdvance = 55,   // 电话对话推进
         PhoneChoice = 56,    // 电话对话选项：A=序号
         PhoneHang = 57,      // 客机挂断电话
+        WildBuy = 58,        // 客机在 Wild 的网络升级页面里买升级：S=升级 id
         UseOnItem = 51,      // 把一个物品用在另一个物品上（刀杀/宰老鼠、手术工具掏鱼子、螺丝刀、焊枪等）：A=拿着的物品 id, B=目标物品 id
     }
 
@@ -644,9 +647,10 @@ namespace ProbablyStolenTogether.Net
         Shooting = 8,        // A=ShootOp：举枪、放下、开枪、枪战结束的黑屏
         SecGuard = 9,        // A=第几个安全官（1/2）, B=1 进店 / 2 离开, S=形象
         Cassette = 10,       // 主机按了磁带机按钮，客机照着按：A=CassetteOp
-        SharedPanel = 11,    // 两人共用的界面开关：A=哪个界面（1=配给站交易, 2=治安档案）, B=1 打开 / 0 关上
+        SharedPanel = 11,    // 两人共用的界面开关：A=哪个界面（1=配给站交易, 2=治安档案, 3=Wild 的网络升级）, B=1 打开 / 0 关上
         CommissaryState = 12,// 配给站买完东西：A=剩下的代币, B=这件商品剩下的库存, S=商品 id
         Phone = 13,          // 电话：A=PhoneSync.PhoneOp（接通 S=号码 / 打完字 / 收起选项 / 挂断）
+        WildState = 14,      // 网络升级：S=升级 id（空 = 只有人情值）, A=state, B=冷却, S2=人情值
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
     }
@@ -906,6 +910,15 @@ namespace ProbablyStolenTogether.Net
         public float X, Y;
         public void Write(NetWriter w) { w.Put(ItemId); w.Put(Examine); w.Put(X); w.Put(Y); }
         public void Read(NetReader r) { ItemId = r.GetInt(); Examine = r.GetBool(); X = r.GetFloat(); Y = r.GetFloat(); }
+    }
+
+    /// <summary>物品窗口里第几组标签切到了第几页。</summary>
+    public sealed class WindowTabMsg : IMessage
+    {
+        public MsgType Type => MsgType.WindowTab;
+        public int ItemId, TabsIndex, Page;
+        public void Write(NetWriter w) { w.Put(ItemId); w.Put(TabsIndex); w.Put(Page); }
+        public void Read(NetReader r) { ItemId = r.GetInt(); TabsIndex = r.GetInt(); Page = r.GetInt(); }
     }
 
     /// <summary>治安档案（SecData 里存档的字段）。发数据不发文字，两边各自用自己的语言显示。</summary>

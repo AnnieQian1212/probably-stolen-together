@@ -22,6 +22,22 @@ namespace ProbablyStolenTogether.Sync
         private static void Postfix(TreeNodeRender __instance) => WindowSync.LocalDragEnded(__instance);
     }
 
+    [HarmonyPatch(typeof(TreeNodeRender), nameof(TreeNodeRender.OnDrag))]
+    internal static class Win_Dragging
+    {
+        private static void Postfix(TreeNodeRender __instance) => WindowSync.LocalDragging(__instance);
+    }
+
+    // 点了物品窗口里的标签（notify = 玩家点的，不是代码切的）
+    [HarmonyPatch(typeof(MachineryTabs), nameof(MachineryTabs.Select))]
+    internal static class Win_TabSelected
+    {
+        private static void Postfix(MachineryTabs __instance, int index, bool notify)
+        {
+            if (notify) WindowSync.LocalTabSelected(__instance, index);
+        }
+    }
+
     internal static class WindowSync
     {
         private static readonly Dictionary<int, string> RemoteItemWindows = new Dictionary<int, string>();
@@ -49,6 +65,7 @@ namespace ProbablyStolenTogether.Sync
                 TrackOrder(w.Label, w.Open);
             });
             CoopSession.On(MsgType.WindowMove, m => ApplyRemoteMove((WindowMoveMsg)m));
+            CoopSession.On(MsgType.WindowTab, m => ApplyRemoteTab((WindowTabMsg)m));
             CoopSession.On(MsgType.Appraised, m =>
             {
                 var a = (AppraisedMsg)m;
@@ -232,29 +249,39 @@ namespace ProbablyStolenTogether.Sync
             catch { return Vector2.zero; }
         }
 
-        /// <summary>某个界面节点拖完了：是物品窗口的背景（拖的是窗口本身）就把位置发给对方。</summary>
-        internal static void LocalDragEnded(TreeNodeRender node)
+        private static float _nextLiveMove;
+
+        /// <summary>拖动中：最多每 0.1 秒发一次位置，对方的窗口跟着动（用户 2026-11-24："窗口拖动也同步"）。</summary>
+        internal static void LocalDragging(TreeNodeRender node)
         {
-            if (node == null || !CoopSession.IsConnected || _mirroring || WindowBackground == null) return;
+            if (Time.unscaledTime < _nextLiveMove) return;
+            if (LocalDragEnded(node)) _nextLiveMove = Time.unscaledTime + 0.1f;
+        }
+
+        /// <summary>某个界面节点拖完了：是物品窗口的背景（拖的是窗口本身）就把位置发给对方。发了返回 true。</summary>
+        internal static bool LocalDragEnded(TreeNodeRender node)
+        {
+            if (node == null || !CoopSession.IsConnected || _mirroring || WindowBackground == null) return false;
             PixelWindow w;
-            try { w = node.FindParentWindow(); } catch { return; }
-            if (w == null || !w.canMove || !ReferenceEquals(WindowBackground.GetValue(w), node)) return;
+            try { w = node.FindParentWindow(); } catch { return false; }
+            if (w == null || !w.canMove || !ReferenceEquals(WindowBackground.GetValue(w), node)) return false;
             GameItem item = null;
             bool examine = false;
             if (!WindowItems.TryGetValue(w, out item))
             {
                 try { item = w.parentItems != null && w.parentItems.Count > 0 ? w.parentItems[0] : null; } catch { }
             }
-            if (item == null) return;
+            if (item == null) return false;
             if (ReferenceEquals(item.examineWindow, w)) examine = true;
-            else if (!ReferenceEquals(item.contentWindow, w)) return;
+            else if (!ReferenceEquals(item.contentWindow, w)) return false;
             Vector2 pos = w.rectTransform.anchoredPosition - DockOffset(w);
             CoopSession.Send(new WindowMoveMsg { ItemId = item.uniqueId, Examine = examine, X = pos.x, Y = pos.y }, Delivery.Reliable);
+            return true;
         }
 
+        // 对方挪了一个窗口：本机同一个窗口开着就挪过去（不管哪种模式；标记模式下本机自己开着同一个窗口也跟着挪）
         private static void ApplyRemoteMove(WindowMoveMsg m)
         {
-            if (!Config.SyncWindows.Value) return;
             var item = CoopWorld.FindItem(m.ItemId);
             var w = item == null ? null : (m.Examine ? item.examineWindow : item.contentWindow);
             if (w == null || !w.IsVisible()) return;
@@ -265,6 +292,41 @@ namespace ProbablyStolenTogether.Sync
                 w.FixBounds();
             }
             catch (Exception e) { CoopLog.Warn($"照着对方挪窗口出错: {e.Message}"); }
+        }
+
+        // ───────────── 窗口里的标签（加了扩展包的储物箱） ─────────────
+        // 用户 2026-11-24："储物箱标签切换不同步"。一方点了标签，另一方同一个窗口开着就切到同一页
+
+        internal static void LocalTabSelected(MachineryTabs tabs, int page)
+        {
+            if (tabs == null || !CoopSession.IsConnected || _mirroring) return;
+            GameItem owner = null;
+            int index = -1;
+            CoopWorld.ForEachItem((item, inv, r) =>
+            {
+                if (owner != null) return;
+                PixelWindow w;
+                try { w = item.contentWindow; } catch { return; }
+                if (w == null || !w.IsVisible()) return;
+                int i = MachineSync.TabsOf(item).IndexOf(tabs);
+                if (i >= 0) { owner = item; index = i; }
+            });
+            if (owner == null) return;
+            CoopSession.Send(new WindowTabMsg { ItemId = owner.uniqueId, TabsIndex = index, Page = page }, Delivery.Reliable);
+        }
+
+        private static void ApplyRemoteTab(WindowTabMsg m)
+        {
+            var item = CoopWorld.FindItem(m.ItemId);
+            if (item?.contentWindow == null || !item.contentWindow.IsVisible()) return;
+            var all = MachineSync.TabsOf(item);
+            if (m.TabsIndex < 0 || m.TabsIndex >= all.Count) return;
+            var tabs = all[m.TabsIndex];
+            if (tabs.selected == m.Page) return;
+            _mirroring = true;
+            try { tabs.Select(m.Page, notify: true); }
+            catch (Exception e) { CoopLog.Warn($"照着对方切标签出错: {e.Message}"); }
+            finally { _mirroring = false; }
         }
 
         // ───────────── 鉴定 ─────────────
