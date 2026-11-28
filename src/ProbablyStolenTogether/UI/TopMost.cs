@@ -15,11 +15,12 @@ namespace ProbablyStolenTogether.UI
     /// </summary>
     internal static class TopMost
     {
-        private const int SortingOrder = 32000;
+        public const int VoteOrder = 32000;
+        public const int PageOrder = 31000;
         private static readonly List<CustomUIWindow> Tracked = new List<CustomUIWindow>();
         private static bool _subscribed;
 
-        public static void Apply(CustomUIWindow window)
+        public static void Apply(CustomUIWindow window, int sortingOrder = VoteOrder)
         {
             if (window == null || window.root == null) return;
             try
@@ -27,7 +28,7 @@ namespace ProbablyStolenTogether.UI
                 var go = window.root;
                 var canvas = go.GetComponent<Canvas>() ?? go.AddComponent<Canvas>();
                 canvas.overrideSorting = true;
-                canvas.sortingOrder = SortingOrder;
+                canvas.sortingOrder = sortingOrder;
                 if (go.GetComponent<GraphicRaycaster>() == null) go.AddComponent<GraphicRaycaster>();
                 Dock(window);
                 Tracked.RemoveAll(w => w == null || !w.IsAlive);

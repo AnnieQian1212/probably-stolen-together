@@ -197,25 +197,8 @@ namespace ProbablyStolenTogether.UI
                 _ripple.color = WithAlpha(remote.Color, (1f - rt) * 0.9f * alpha);
             }
 
-            // 名字牌只写对方正在干什么（拿着什么、在看什么），没事做时不显示（用户 2026-11-23）
-            string label = RemoteActivity();
-            bool showLabel = label != null;
-            _cursorName.Rect.gameObject.SetActive(showLabel);
-            if (!showLabel) return;
-            _cursorName.Bg.color = WithAlpha(PlateBg, PlateBg.a * alpha);
-            _cursorName.Border.effectColor = WithAlpha(remote.Color, alpha);
-            if (_cursorName.Text.text != label) _cursorName.Text.text = label;
-            _cursorName.Text.color = WithAlpha(remote.Color, alpha);
-        }
-
-        /// <summary>对方正在干什么，一句话；没什么可说时返回 null。</summary>
-        private static string RemoteActivity()
-        {
-            if (Sync.ItemSync.RemoteHeldId != 0 && !string.IsNullOrEmpty(Sync.ItemSync.RemoteHeldLabel))
-                return L.T("cursor_holding", Escape(Sync.ItemSync.RemoteHeldLabel));
-            string open = Sync.WindowSync.RemoteLatestOpenLabel();
-            if (!string.IsNullOrEmpty(open)) return L.T("cursor_viewing", Escape(open));
-            return null;
+            // 光标旁不再写对方在干什么（用户 2026-11-27：去掉），只有光标本身
+            _cursorName.Rect.gameObject.SetActive(false);
         }
 
         // ───────────── 构建 ─────────────

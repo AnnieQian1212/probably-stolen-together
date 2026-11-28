@@ -3,8 +3,8 @@
   <ID>probably_stolen_together</ID>
   <Name>Probably Stolen Together</Name>
   <Author>AnnieQian1212</Author>
-  <ModVersion>0.1.4</ModVersion>
-  <Description>两人联机一起经营当铺（Steam 好友房间）。Two-player online co-op through Steam friends rooms.</Description>
+  <ModVersion>0.1.5</ModVersion>
+  <Description>两人联机一起经营当铺（Steam 好友房间）。Run the pawn shop together with a Steam friend: two-player online co-op.</Description>
   <GameVersions>
     <Version>0.46D</Version>
   </GameVersions>

@@ -7,6 +7,6 @@ namespace ProbablyStolenTogether
         public const string Name = "Probably Stolen Together";
         public const string Author = "AnnieQian1212";
         /// <summary>和 manifest.xml 的 &lt;ModVersion&gt; 一致。</summary>
-        public const string Version = "0.1.4";
+        public const string Version = "0.1.5";
     }
 }

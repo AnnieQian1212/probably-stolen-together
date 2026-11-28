@@ -889,7 +889,7 @@ namespace ProbablyStolenTogether.Sync
                 var s = PlayerStore.Instance?.storeService?.FirstOrDefault(x => x != null && x.id == id);
                 return s != null && !string.IsNullOrEmpty(s.displayName) ? s.displayName : id;
             });
-            return L.T("vote_end_day_services", string.Join("、", names), parts.Length > 1 ? parts[1] : "0");
+            return L.T("vote_end_day_services", string.Join(L.T("list_sep"), names), parts.Length > 1 ? parts[1] : "0");
         }
 
         private static readonly System.Reflection.MethodInfo OnToggledMethod = AccessTools.Method(typeof(EndOfDayUIManager), "OnToggled");

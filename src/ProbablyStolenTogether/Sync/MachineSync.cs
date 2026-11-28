@@ -183,10 +183,26 @@ namespace ProbablyStolenTogether.Sync
             }
         }
 
+        /// <summary>
+        /// 本机也马上执行、同时转给主机的按钮：效果只是改机器的一个设置并刷新显示，两边结果一样。
+        /// 加热板的目标温度 −/+：以前要等主机改完、状态传回来、再等每秒刷新，点一下要一两秒才变（用户 2026-11-27：卡顿、延迟太高）。
+        /// </summary>
+        private static bool PredictLocally(Located at)
+        {
+            var machine = CoopWorld.FindItem(at.MachineId);
+            return machine != null && machine.identifier == "heating_plate" && (at.Index == 3 || at.Index == 4);
+        }
+
         internal static Action ClientButton(MachineryButton button)
         {
             if (!Intercepts || ButtonCallback == null || !Locate(button, out var at)) return null;
             if (OpensLocalUi(at)) return null;
+            if (PredictLocally(at))
+            {
+                Send(button, at, WidgetOp.Button);
+                LocalOpUntil[at.MachineId] = Time.unscaledTime + 2f;
+                return null;   // 回调照常在本机执行
+            }
             Send(button, at, WidgetOp.Button);
             LocalOpUntil[at.MachineId] = Time.unscaledTime + 2f;
             // 暂时拿掉回调，让按钮照常播放按下的样子和声音，但不执行逻辑；之后放回去
@@ -335,6 +351,7 @@ namespace ProbablyStolenTogether.Sync
                             case ItemActionKind.SetTag: HostSetTag(it, req.S ?? ""); break;
                         }
                     }
+                    ItemSync.SweepSoon();
                     CoopLog.Info($"P2 对 {it.identifier}#{it.uniqueId} 做了 {(ItemActionKind)req.B}");
                 }
                 catch (Exception e) { CoopLog.Error($"执行 P2 的物品操作 {(ItemActionKind)req.B}（{it.identifier}）出错: {e}"); }
@@ -406,6 +423,7 @@ namespace ProbablyStolenTogether.Sync
                             return;
                     }
                 }
+                ItemSync.SweepSoon();   // 不等定时扫描，马上把机器的新状态发给客机
                 if (op != WidgetOp.Slider && op != WidgetOp.Range)
                     CoopLog.Info($"P2 操作了 {machine.identifier}#{machine.uniqueId} 的第 {req.B} 个控件（{op}）");
             }
@@ -420,23 +438,43 @@ namespace ProbablyStolenTogether.Sync
         private static readonly Dictionary<int, float> RadioHoldUntil = new Dictionary<int, float>();
         private static bool _uiTickWarned;
 
+        // 要每秒刷新的机器（加热板、化学精加工机、自动屠宰机、基因扫描仪），每 10 秒重新找一次
+        private static readonly List<GameItem> UiTickItems = new List<GameItem>();
+        private static float _nextUiScan;
+
         internal static void ClientUiTick()
         {
             if (!CoopWorld.ClientActive || Time.unscaledTime < _nextUiTick) return;
             _nextUiTick = Time.unscaledTime + 1f;
-            bool geneScanner = false;
-            CoopWorld.ForEachItem((item, inv, r) =>
+            if (Time.unscaledTime >= _nextUiScan)
             {
+                _nextUiScan = Time.unscaledTime + 10f;
+                UiTickItems.Clear();
+                CoopWorld.ForEachItem((item, inv, r) =>
+                {
+                    switch (item.identifier)
+                    {
+                        case "heating_plate": case "chem_finisher": case "auto_butcher": case "gene_scanner":
+                            UiTickItems.Add(item); break;
+                    }
+                });
+            }
+            bool geneScanner = false;
+            foreach (var item in UiTickItems)
+            {
+                if (item == null) continue;
                 if (item.identifier == "gene_scanner")
                 {
                     // 基因扫描仪开着时，物品提示里显示基因信息（游戏在每秒的物品逻辑里设这个标志，客机上那段关掉了）
                     try { if (item.GetTagReadonly("IS_ITEM_TOGGLE_ON_TAG").valueEnabled) geneScanner = true; } catch { }
-                    return;
+                    continue;
                 }
-                if (item.identifier != "heating_plate" && item.identifier != "chem_finisher" && item.identifier != "auto_butcher") return;
+                // 换日、物品重建后名单里可能留着已经销毁的旧物品：跳过，并且马上重新找一遍
                 PixelWindow w;
-                try { w = item.contentWindow; } catch { return; }
-                if (w == null || !w.IsVisible()) return;
+                bool visible;
+                try { w = item.contentWindow; visible = w != null && w.IsVisible(); }
+                catch { _nextUiScan = 0f; continue; }
+                if (!visible) continue;
                 try
                 {
                     // 化学精加工机的每秒逻辑只改界面文字（配方名、状态），可以直接用；加热板的会加热，只照着刷新显示
@@ -448,7 +486,7 @@ namespace ProbablyStolenTogether.Sync
                 {
                     if (!_uiTickWarned) { _uiTickWarned = true; CoopLog.Warn($"刷新机器界面 {item.identifier} 出错: {e.Message}"); }
                 }
-            });
+            }
             try { if (PlayerStore.Instance != null) PlayerStore.Instance.isGeneScannerScanning = geneScanner; } catch { }
         }
 
@@ -504,6 +542,8 @@ namespace ProbablyStolenTogether.Sync
                     if ((item.identifier == "vending_machine" || item.identifier == "vending_fountain") && window.IsVisible()) window.openCallback?.Invoke();
                     // 储物舱：标签名
                     if (item.identifier.StartsWith("storage_bay") || item.identifier == "hypertech_bay") StorageExpansionHelper.InitTabNames(item);
+                    // 加热板：主机的新状态一到就刷新显示，不等每秒的刷新
+                    if (item.identifier == "heating_plate" && window.IsVisible()) RefreshHeatingPlate(item, window);
                 }
             }
             catch (Exception e) { CoopLog.Warn($"刷新机器 {item.identifier} 的控件出错: {e.Message}"); }

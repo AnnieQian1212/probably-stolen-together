@@ -68,14 +68,17 @@ namespace ProbablyStolenTogether.UI
                       .OnClose(OnClosed);
             }
             finally { _rebuilding = false; }
-            b.AddSpace(6f);
-            b.BeginColumn(8f, TextAnchor.UpperCenter);
+            b.AddSpace(10f);
+            // 两个按钮并排（用户 2026-11-27）；说明写在下面
+            b.BeginRow(16f, TextAnchor.MiddleCenter);
+            b.AddFlexibleSpace();
             // 加入房间：打开 Steam 好友列表，从好友那里"加入游戏"（邀请接口会被游戏拦截，只能这样）
             Button(b, L.T("main_join"), () => { Close(); OpenFriendsList(); });
-            b.AddSpace(10f);
             Button(b, L.T("main_host"), OpenGameLoadScreen);
-            b.AddLabel(L.T("main_host_note"));
+            b.AddFlexibleSpace();
             b.End();
+            b.AddSpace(10f);
+            b.AddLabel(L.T("main_host_note"));
             BottomRow(b, (L.T("btn_close"), Close));
             _window = b.Show();
             _mainShown = true;

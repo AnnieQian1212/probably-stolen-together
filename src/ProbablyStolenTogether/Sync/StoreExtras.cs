@@ -373,6 +373,19 @@ namespace ProbablyStolenTogether.Sync
         }
     }
 
+    // Wild 的网络升级页面（王哥的技能树）：联机时放在物品、机器窗口上面（用户 2026-11-27：打开的机器窗口还在技能树上面）
+    [HarmonyPatch(typeof(WildNetworkUI), nameof(WildNetworkUI.Open))]
+    internal static class Extra_WildOnTop
+    {
+        private static readonly System.Reflection.FieldInfo WindowField = AccessTools.Field(typeof(WildNetworkUI), "window");
+
+        private static void Postfix()
+        {
+            if (!CoopSession.IsConnected) return;
+            UI.TopMost.Apply(WindowField?.GetValue(null) as CustomUIWindow, UI.TopMost.PageOrder);
+        }
+    }
+
     // Wild 的网络升级页面里的"使用/购买"：客机请主机买；主机自己买完把状态发给客机
     [HarmonyPatch(typeof(WildNetworkUI), "OnUseClicked")]
     internal static class Extra_WildBuy

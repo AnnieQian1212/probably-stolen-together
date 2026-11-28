@@ -26,7 +26,8 @@ namespace ProbablyStolenTogether
         {
             var cfg = ModConfig.For(ModInfo.Id);
             CursorSendRate = cfg.Define("cursor_rate", 20, Section, () => L.T("cfg_cursor_rate"), 5, 60);
-            SyncWindows = cfg.Define("sync_windows", false, Section, () => L.T("cfg_sync_windows"));
+            // 默认打开（用户 2026-11-27）
+            SyncWindows = cfg.Define("sync_windows", true, Section, () => L.T("cfg_sync_windows"));
             // 游戏自己用了 F2、F9
             HudKey = cfg.DefineEnum("hud_key", KeyCode.F6, KeysSection, () => L.T("cfg_hud_key"));
             ShowHud = cfg.Define("show_hud", true, KeysSection, () => L.T("cfg_show_hud"));

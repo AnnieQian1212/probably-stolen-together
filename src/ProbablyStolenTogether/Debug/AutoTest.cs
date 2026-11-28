@@ -923,7 +923,13 @@ namespace ProbablyStolenTogether.Debugging
             }
             else Log("店里没有化学精加工机，跳过");
 
-            // ── Wild 的网络升级页面：主机打开，客机也打开；主机关上，客机跟着 ──
+            // ── Wild 的网络升级页面：主机打开，客机也打开；主机关上，客机跟着。开着机器窗口时页面要盖在上面 ──
+            var blender = FindByIdentifier("blender");
+            if (blender != null && blender is GameItemElement)
+            {
+                yield return ClientDo("openwin", blender.uniqueId.ToString());
+                yield return Delay(1.5f);
+            }
             WildNetworkUI.Open();
             yield return Delay(1.5f);
             yield return ClientDo("wildstate");
@@ -933,6 +939,21 @@ namespace ProbablyStolenTogether.Debugging
             yield return Delay(1.5f);
             yield return ClientDo("wildstate");
             Record("主机关上网络升级页面，客机也关上", LastReply?.S2 == "closed", LastReply?.S2);
+            if (blender != null) { yield return ClientDo("closewin", blender.uniqueId.ToString()); yield return Delay(1f); }
+
+            // ── 加热板：客机点目标温度 −/+，客机这边马上变，主机那边也跟着变 ──
+            var plate = FindByIdentifier("heating_plate");
+            if (plate != null)
+            {
+                int t0 = plate.GetTagReadonly("CURRENT_TARGET_TEMP").GetInt();
+                int widget = t0 > 30 ? 3 : 4;   // 3 = −5，4 = +5
+                yield return ClientDo("platebtn", $"{plate.uniqueId},{widget}");
+                string localNow = LastReply?.S2 ?? "";
+                Record("客机点加热板的目标温度，客机这边马上变", localNow != t0.ToString(), $"点之前 {t0}，客机马上显示 {localNow}");
+                yield return Wait(() => plate.GetTagReadonly("CURRENT_TARGET_TEMP").GetInt().ToString() == localNow, 5f);
+                Record("主机那边的加热板也变成一样", plate.GetTagReadonly("CURRENT_TARGET_TEMP").GetInt().ToString() == localNow, $"主机 {plate.GetTagReadonly("CURRENT_TARGET_TEMP").GetInt()} / 客机 {localNow}");
+            }
+            else Log("店里没有加热板，跳过");
 
             // ── 储物箱标签：客机切标签，主机同一个窗口跟着切 ──
             var tabItem = TabTestItem();
@@ -1483,6 +1504,17 @@ namespace ProbablyStolenTogether.Debugging
                             var m = CoopWorld.FindItem(int.Parse(arg));
                             if (MachineSync.WidgetsOf(m).Count > 0 && MachineSync.WidgetsOf(m)[0] is MachineryButton btn) btn.Select();
                             extra = ChemFinisherUIManager.Instance.UIPanel.activeSelf ? "open" : "closed";
+                            break;
+                        }
+                    case "platebtn":
+                        {
+                            // 像玩家一样点加热板窗口里的第几个按钮，回复点完后本机的目标温度
+                            var p2 = arg.Split(',');
+                            var m = CoopWorld.FindItem(int.Parse(p2[0]));
+                            var ws = MachineSync.WidgetsOf(m);
+                            int idx = int.Parse(p2[1]);
+                            if (idx < ws.Count && ws[idx] is MachineryButton pb) pb.Select();
+                            extra = m.GetTagReadonly("CURRENT_TARGET_TEMP").GetInt().ToString();
                             break;
                         }
                     case "chempick":
