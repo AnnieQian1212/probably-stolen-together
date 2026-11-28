@@ -16,8 +16,12 @@ panel_title,Co-op
 btn_close,Close
 btn_close_panel,Close panel
 
-# ── Title of the load screen opened by the main menu "Co-op" button ──
+# ── Main menu "Co-op": home page and load screen title ──
+main_join,Join a room
 main_host,Host a game
+main_host_note,Rooms use an existing save. For a new save, start it from New Game first, then come back and host.
+# {0} day of the backup  {1} day of the latest save
+load_backup_confirm,This is the day {0} backup, not the latest save (day {1}). Host a room with this backup?
 
 # ── Co-op panel: Steam room (host) ──
 btn_open_friends,Open friends list

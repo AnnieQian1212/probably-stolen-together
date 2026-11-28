@@ -43,6 +43,7 @@ namespace ProbablyStolenTogether.Sync
             if (CoopWorld.ClientActive) { ClientRefreshTablet(); ClientAimUpdate(); }
             UpdateRecordPanel();
             UpdateWildPanel();
+            MachineSync.ClientUiTick();
             // 兜底：到达/离开那段 10 秒还没结束（不该发生），也要恢复，免得客机之后的拖放都不发给主机
             if (_travelApplyHeld && Time.unscaledTime - _travelApplyAt > 10f) ClientTravelApplyEnd();
             if (_mirroringTravel && !_travelApplyHeld && Time.unscaledTime - _mirroringSince > 10f) _mirroringTravel = false;
@@ -110,12 +111,14 @@ namespace ProbablyStolenTogether.Sync
                 LocationId = map != null && map.Current != null ? map.Current.Id : "",
                 Queue = s.storeClientManager?.clientStack?.Count ?? 0,
                 Flags = (int)CaptureFlags(),
+                DealBonus = s.dealMakerBargainBonus,
             };
         }
 
         private static bool Same(StoreStateMsg a, StoreStateMsg b) =>
             a != null && b != null && a.Phase == b.Phase && a.Day == b.Day && a.Cash == b.Cash && a.FoodStamps == b.FoodStamps
-            && a.VisitsLeft == b.VisitsLeft && a.Outside == b.Outside && a.LocationId == b.LocationId && a.Queue == b.Queue && a.Flags == b.Flags;
+            && a.VisitsLeft == b.VisitsLeft && a.Outside == b.Outside && a.LocationId == b.LocationId && a.Queue == b.Queue && a.Flags == b.Flags
+            && a.DealBonus == b.DealBonus;
 
         /// <summary>客机：主机门外排队的顾客数。</summary>
         public static int RemoteQueue { get; private set; }
@@ -152,6 +155,7 @@ namespace ProbablyStolenTogether.Sync
                     if (s.commissaryData != null) s.commissaryData.redeemedCredit = m.FoodStamps;
                     s.visitLeftTonight = m.VisitsLeft;
                     RemoteQueue = m.Queue;
+                    s.dealMakerBargainBonus = m.DealBonus;
                     ClientApplyFlags((StoreFlags)m.Flags);
                 }
             }
@@ -177,11 +181,16 @@ namespace ProbablyStolenTogether.Sync
                             ItemSync.HostHandleRequest(req); break;
                         case RequestKind.MachineWidget:
                         case RequestKind.ItemToggle:
+                        case RequestKind.ChemSelect:
+                        case RequestKind.ItemAction:
                             MachineSync.HostHandle(req); break;
+                        case RequestKind.AutoPlace:
+                            ItemSync.HostHandleRequest(req); break;
                         case RequestKind.PhoneCall:
                         case RequestKind.PhoneAdvance:
                         case RequestKind.PhoneChoice:
                         case RequestKind.PhoneHang:
+                        case RequestKind.PhoneBookRefresh:
                             PhoneSync.HostHandle(req); break;
                         case RequestKind.Shutter: HostShutter(2); break;
                         case RequestKind.Bell: HostBell(); break;

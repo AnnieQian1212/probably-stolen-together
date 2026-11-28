@@ -10,7 +10,7 @@ namespace ProbablyStolenTogether.Net
     /// </summary>
     public static class Protocol
     {
-        public const int Version = 7;
+        public const int Version = 8;
 
         /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
         public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
@@ -406,9 +406,10 @@ namespace ProbablyStolenTogether.Net
         public string LocationId = "";
         public int Queue;           // 门外排队的顾客数（客机没有自己的队列，柜台上的计数器要显示主机的）
         public int Flags;           // StoreFlags：逮捕、枪战、顾客中枪、玻璃门、当前顾客被举报等
+        public int DealBonus;       // 交易增幅器给这一位顾客的议价加成（PlayerStore.dealMakerBargainBonus）
 
-        public void Write(NetWriter w) { w.Put(Phase); w.Put(Day); w.Put(Cash); w.Put(FoodStamps); w.Put(VisitsLeft); w.Put(Outside); w.Put(LocationId); w.Put(Queue); w.Put(Flags); }
-        public void Read(NetReader r) { Phase = r.GetByte(); Day = r.GetInt(); Cash = r.GetInt(); FoodStamps = r.GetInt(); VisitsLeft = r.GetInt(); Outside = r.GetBool(); LocationId = r.GetString(); Queue = r.GetInt(); Flags = r.GetInt(); }
+        public void Write(NetWriter w) { w.Put(Phase); w.Put(Day); w.Put(Cash); w.Put(FoodStamps); w.Put(VisitsLeft); w.Put(Outside); w.Put(LocationId); w.Put(Queue); w.Put(Flags); w.Put(DealBonus); }
+        public void Read(NetReader r) { Phase = r.GetByte(); Day = r.GetInt(); Cash = r.GetInt(); FoodStamps = r.GetInt(); VisitsLeft = r.GetInt(); Outside = r.GetBool(); LocationId = r.GetString(); Queue = r.GetInt(); Flags = r.GetInt(); DealBonus = r.GetInt(); }
     }
 
     /// <summary>StoreStateMsg.Flags 的各位。</summary>
@@ -424,6 +425,7 @@ namespace ProbablyStolenTogether.Net
         NonShootable = 32,     // 当前顾客不能再开枪（例如挨了一枪没死）
         ShotgunUnlocked = 64,  // PlayerStore.isShootingUnlocked
         PosterPulled = 128,    // 营养果海报掀开了（后面的暗格露出来）
+        DealMakerUsed = 256,   // 这一位顾客已经用过交易增幅器（PlayerStore.dealMakerActivatedThisCustomer）
     }
 
     /// <summary>
@@ -611,6 +613,10 @@ namespace ProbablyStolenTogether.Net
         PhoneChoice = 56,    // 电话对话选项：A=序号
         PhoneHang = 57,      // 客机挂断电话
         WildBuy = 58,        // 客机在 Wild 的网络升级页面里买升级：S=升级 id
+        ChemSelect = 59,     // 客机在化学精加工机的配置菜单里选了配方：A=机器 id, S=配方 id
+        PhoneBookRefresh = 61, // 客机拿起电话：请主机把联系人状态发过来
+        ItemAction = 62,     // 物品上只能主机做的事：A=物品 id, B=MachineSync.ItemActionKind, S=参数（改标签时是"标签名\u0001值"）
+        AutoPlace = 60,      // 多选拖放：把物品放进这个格子里任意一个能放的位置（主机自己找位置）：A=物品 id, B/C=格子, E=数量
         UseOnItem = 51,      // 把一个物品用在另一个物品上（刀杀/宰老鼠、手术工具掏鱼子、螺丝刀、焊枪等）：A=拿着的物品 id, B=目标物品 id
     }
 
@@ -651,6 +657,7 @@ namespace ProbablyStolenTogether.Net
         CommissaryState = 12,// 配给站买完东西：A=剩下的代币, B=这件商品剩下的库存, S=商品 id
         Phone = 13,          // 电话：A=PhoneSync.PhoneOp（接通 S=号码 / 打完字 / 收起选项 / 挂断）
         WildState = 14,      // 网络升级：S=升级 id（空 = 只有人情值）, A=state, B=冷却, S2=人情值
+        PhoneBook = 15,      // 电话联系人的状态：S="号码:状态:冷却:打过:花费:货种;..."
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
     }

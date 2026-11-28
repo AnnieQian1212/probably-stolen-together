@@ -85,9 +85,13 @@ namespace ProbablyStolenTogether.Debugging
         {
             yield return Wait(() => MainMenuUIController.Instance != null, 60f);
             yield return Delay(3f);
-            // 主菜单"联机"按钮直接打开游戏自己的读档界面（没有中间那一页）：摆 8 秒给人看；关掉后回到主菜单
+            // 主菜单"联机"按钮：首页有"加入房间""创建房间"；点创建房间打开游戏自己的读档界面，摆一会儿给人看；关掉后回到首页
             UI.CoopPanel.Open();
-            Record("联机按钮直接打开游戏自己的读档界面", LoadGameUI.IsOpen && UI.CoopPanel.PickingSaveForRoom && !UI.CoopPanel.IsOpen,
+            yield return Delay(1f);
+            Record("联机按钮打开首页（加入房间、创建房间）", UI.CoopPanel.IsOpen && UI.CoopPanel.DevMainShown, $"联机面板 {UI.CoopPanel.IsOpen}");
+            yield return Shot("coop_main");
+            UI.CoopPanel.DevShowPickSlot();
+            Record("创建房间打开游戏自己的读档界面", LoadGameUI.IsOpen && UI.CoopPanel.PickingSaveForRoom && !UI.CoopPanel.IsOpen,
                 $"读档界面 {LoadGameUI.IsOpen}，选存档状态 {UI.CoopPanel.PickingSaveForRoom}，联机面板 {UI.CoopPanel.IsOpen}");
             string loadTitle = LoadScreenTitle();
             Record("读档界面标题是\"创建房间\"", loadTitle == L.T("main_host"), loadTitle);
@@ -97,8 +101,9 @@ namespace ProbablyStolenTogether.Debugging
             LoadGameUI.Close();
             yield return null;
             yield return Delay(1f);
-            Record("关掉读档界面后直接回到主菜单", !UI.CoopPanel.PickingSaveForRoom && !UI.CoopPanel.IsOpen && !LoadGameUI.IsOpen, $"联机面板 {UI.CoopPanel.IsOpen}，读档界面 {LoadGameUI.IsOpen}");
-            yield return Shot("back_to_menu");
+            Record("关掉读档界面后回到联机首页", !UI.CoopPanel.PickingSaveForRoom && UI.CoopPanel.IsOpen && !LoadGameUI.IsOpen, $"联机面板 {UI.CoopPanel.IsOpen}，读档界面 {LoadGameUI.IsOpen}");
+            Record("认得出备份文件是第几天", UI.CoopPanel.DayOfBackup("save_3_day197_20261127-192552.es3") == 197, UI.CoopPanel.DayOfBackup("save_3_day197_20261127-192552.es3").ToString());
+            UI.CoopPanel.Close();
             Log($"开房间（端口 {Port}）并读档槽位 {Slot}");
             if (!CoopSession.HostIp(Port)) { Record("开房间", false, CoopSession.StatusDetail); yield return Finish(); yield break; }
             NewGameData.Instance.saveSlot = Slot;
@@ -902,6 +907,22 @@ namespace ProbablyStolenTogether.Debugging
             else Log("店里没有治安档案界面，跳过");
 
             // ── 电话：客机打一个会接的号码，主机替它打，客机照着显示；客机挂断，两边都挂 ──
+            // ── 化学精加工机：客机点"配置"，菜单在客机本机打开（主机不开）；客机选配方，主机那台机器跟着改 ──
+            var chem = FindByIdentifier("chem_finisher");
+            if (chem != null && ChemFinisherUIManager.Instance != null && ChemFinisherRecipe.chemFinisherRecipes.Count > 1)
+            {
+                yield return ClientDo("chemconfig", chem.uniqueId.ToString());
+                yield return Delay(1f);
+                bool hostMenu = ChemFinisherUIManager.Instance.UIPanel.activeSelf;
+                Record("客机点化学精加工机的配置，菜单在客机本机打开", LastReply?.S2 == "open" && !hostMenu, $"客机 {LastReply?.S2} / 主机 {(hostMenu ? "open" : "closed")}");
+                string chemBefore = chem.GetTagReadonly("SELECTED_CHEM_ID_TAG").GetString();
+                string pickId = ChemFinisherRecipe.chemFinisherRecipes[0].identifier == chemBefore ? ChemFinisherRecipe.chemFinisherRecipes[1].identifier : ChemFinisherRecipe.chemFinisherRecipes[0].identifier;
+                yield return ClientDo("chempick", pickId);
+                yield return Wait(() => chem.GetTagReadonly("SELECTED_CHEM_ID_TAG").GetString() == pickId, 5f);
+                Record("客机选配方，主机那台机器跟着改", chem.GetTagReadonly("SELECTED_CHEM_ID_TAG").GetString() == pickId, $"{chemBefore} → {chem.GetTagReadonly("SELECTED_CHEM_ID_TAG").GetString()}（选的 {pickId}）");
+            }
+            else Log("店里没有化学精加工机，跳过");
+
             // ── Wild 的网络升级页面：主机打开，客机也打开；主机关上，客机跟着 ──
             WildNetworkUI.Open();
             yield return Delay(1.5f);
@@ -998,6 +1019,13 @@ namespace ProbablyStolenTogether.Debugging
                 var t = MachineSync.TabsOf(item);
                 if (t.Count > 0 && t[0].count >= 2) found = item;
             });
+            return found;
+        }
+
+        private static GameItem FindByIdentifier(string identifier)
+        {
+            GameItem found = null;
+            CoopWorld.ForEachItem((item, inv, r) => { if (found == null && item.identifier == identifier) found = item; });
             return found;
         }
 
@@ -1449,6 +1477,18 @@ namespace ProbablyStolenTogether.Debugging
                     case "posterstate": extra = PosterState(); break;
                     case "machines": extra = MachineSummary(); break;
                     case "wildstate": extra = WildNetworkUI.IsOpen ? "open" : "closed"; break;
+                    case "chemconfig":
+                        {
+                            // 像玩家一样点化学精加工机窗口里的第一个按钮（配置）
+                            var m = CoopWorld.FindItem(int.Parse(arg));
+                            if (MachineSync.WidgetsOf(m).Count > 0 && MachineSync.WidgetsOf(m)[0] is MachineryButton btn) btn.Select();
+                            extra = ChemFinisherUIManager.Instance.UIPanel.activeSelf ? "open" : "closed";
+                            break;
+                        }
+                    case "chempick":
+                        ChemFinisherUIManager.Instance.OnChemRecipeSelected(arg);
+                        ChemFinisherUIManager.Instance.HideUI();
+                        break;
                     case "pockets": extra = PocketSummary(); break;
                     case "scavenge": ScavHelper.ScavengeDumpingGrounds(); break;
                     case "grabscav":

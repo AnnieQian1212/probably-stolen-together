@@ -171,6 +171,8 @@ namespace ProbablyStolenTogether.Sync
                 using (CoopWorld.Apply())
                 {
                     if (open) WildNetworkUI.Open(); else WildNetworkUI.Close();
+                    // 主机那边打开时，电话（纸张界面）一开一关会把浮在上面的物品窗口收回去；客机这边照着收，免得盖在升级页面上
+                    if (open) UIFamilyLayer.BringPanelsToFront();
                 }
                 _wildWasOpen = WildNetworkUI.IsOpen;
             }
@@ -218,6 +220,8 @@ namespace ProbablyStolenTogether.Sync
                 cooldown = u.cooldownCurrent;
             }
             CoopWorld.SendEvent(EventKind.WildState, a: state, b: cooldown, s: id ?? "", s2: s.wildFavor.ToString());
+            // 买的可能是开通供货商的升级：联系人状态也发一份
+            if (!string.IsNullOrEmpty(id)) PhoneSync.HostSendPhoneBook();
         }
 
         private static void ClientApplyWild(EventMsg m)
@@ -351,6 +355,7 @@ namespace ProbablyStolenTogether.Sync
                 case EventKind.WildState: ClientApplyWild(m); return true;
                 case EventKind.CommissaryState: ClientApplyCommissaryState(m.A, m.B, m.S); return true;
                 case EventKind.Phone: PhoneSync.ClientEvent(m); return true;
+                case EventKind.PhoneBook: PhoneSync.ClientApplyPhoneBook(m.S); return true;
             }
             return false;
         }

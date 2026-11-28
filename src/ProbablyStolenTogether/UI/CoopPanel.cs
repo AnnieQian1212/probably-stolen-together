@@ -29,7 +29,7 @@ namespace ProbablyStolenTogether.UI
 
         /// <summary>
         /// 主菜单"联机"按钮。已经在联机（或刚失败、被拒）就显示状态页；
-        /// 否则直接打开游戏的读档界面创建房间，不再有中间那一页（用户 2026-11-23）。
+        /// 否则显示"加入房间""创建房间"两个按钮（用户 2026-11-27）。
         /// </summary>
         public static void Open()
         {
@@ -43,7 +43,42 @@ namespace ProbablyStolenTogether.UI
                 ShowStatus();
                 return;
             }
-            OpenGameLoadScreen();
+            ShowMain();
+        }
+
+        // 首页开着（不是状态页）：每帧的状态刷新不碰它
+        private static bool _mainShown;
+
+#if COOP_DEV
+        internal static bool DevMainShown => _mainShown && IsOpen;
+        /// <summary>自动测试用：点"创建房间"。</summary>
+        internal static void DevShowPickSlot() => OpenGameLoadScreen();
+#endif
+
+        private static void ShowMain()
+        {
+            var ui = CustomUIManager.Instance;
+            if (ui == null) return;
+            _rebuilding = true;
+            CustomUIBuilder b;
+            try
+            {
+                b = ui.CreateWindow(WindowId, L.T("panel_title"), "menu", ui.optionUIPrefab)
+                      .SetCloseOnEscape(true)
+                      .OnClose(OnClosed);
+            }
+            finally { _rebuilding = false; }
+            b.AddSpace(6f);
+            b.BeginColumn(8f, TextAnchor.UpperCenter);
+            // 加入房间：打开 Steam 好友列表，从好友那里"加入游戏"（邀请接口会被游戏拦截，只能这样）
+            Button(b, L.T("main_join"), () => { Close(); OpenFriendsList(); });
+            b.AddSpace(10f);
+            Button(b, L.T("main_host"), OpenGameLoadScreen);
+            b.AddLabel(L.T("main_host_note"));
+            b.End();
+            BottomRow(b, (L.T("btn_close"), Close));
+            _window = b.Show();
+            _mainShown = true;
         }
 
         public static void Close()
@@ -80,10 +115,42 @@ namespace ProbablyStolenTogether.UI
         internal static bool OnGameLoadPicked(int slotId, string file)
         {
             if (!PickingSaveForRoom) return false;
+            // 点的是展开后某一天那一行（备份），不是最上面的"载入最新"：先问一下。
+            // 用户 2026-11-24、11-27 两次发现存档天数倒退，查下来都是开房间时读进了较早一天的备份
+            if (file != null && ShowDialogMethod != null)
+            {
+                int backupDay = DayOfBackup(file);
+                int latestDay = -1;
+                try { latestDay = SaveUIManager.GetPreview(slotId)?.dayCount ?? -1; } catch { }
+                string body = L.T("load_backup_confirm", backupDay >= 0 ? backupDay.ToString() : "?", latestDay >= 0 ? latestDay.ToString() : "?");
+                Action go = () => StartHosting(slotId, file);
+                try
+                {
+                    ShowDialogMethod.Invoke(null, new object[] { L.T("main_host"), body, go, true });
+                    return true;
+                }
+                catch (Exception e) { CoopLog.Warn("弹出备份确认框出错: " + e.Message); }
+            }
+            StartHosting(slotId, file);
+            return true;
+        }
+
+        private static void StartHosting(int slotId, string file)
+        {
+            if (!PickingSaveForRoom) return;
             PickingSaveForRoom = false;
             LoadGameUI.Close();
             HostSteam(slotId, file);
-            return true;
+        }
+
+        // 读档界面自己的确认框（私有静态方法，名字写死）
+        private static readonly System.Reflection.MethodInfo ShowDialogMethod = HarmonyLib.AccessTools.Method(typeof(LoadGameUI), "ShowDialog");
+
+        /// <summary>备份文件名里的天数："save_3_day197_20261127-192552.es3" → 197。</summary>
+        internal static int DayOfBackup(string file)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(file ?? "", @"_day(\d+)_");
+            return m.Success && int.TryParse(m.Groups[1].Value, out int d) ? d : -1;
         }
 
         /// <summary>
@@ -97,11 +164,12 @@ namespace ProbablyStolenTogether.UI
             catch (Exception e) { CoopLog.Warn("设读档界面标题出错: " + e.Message); }
         }
 
-        /// <summary>读档界面关掉了，没选存档：直接回到主菜单。</summary>
+        /// <summary>读档界面关掉了，没选存档：回到联机首页（加入房间 / 创建房间）。</summary>
         internal static void OnGameLoadScreenClosed()
         {
             if (!PickingSaveForRoom) return;
             PickingSaveForRoom = false;
+            if (!CoopSession.IsActive) ShowMain();
         }
 
         /// <summary>每帧：状态页上的文字跟着会话状态刷新，状态类型变了就整页重建。</summary>
@@ -112,6 +180,7 @@ namespace ProbablyStolenTogether.UI
                 _window = null;
                 return;
             }
+            if (_mainShown) return;
             // 状态类型变了，或者 Steam 房间刚建好（房间码出来了），都整页重建
             if (CoopSession.State != _builtState || CoopSession.RoomCode != _builtRoomCode)
             {
@@ -147,12 +216,14 @@ namespace ProbablyStolenTogether.UI
 
             BuildStatus(b);
             _window = b.Show();
+            _mainShown = false;
         }
 
         private static void OnClosed()
         {
             if (_rebuilding) return; // 换页时旧窗口被替换，不算关闭
             _window = null;
+            _mainShown = false;
             if (!CoopSession.IsActive) CoopSession.ClearStatus();
         }
 
@@ -314,7 +385,7 @@ namespace ProbablyStolenTogether.UI
             {
                 NewGameData.Instance.saveSlot = slotId;
                 NewGameData.Instance.saveFile = file;
-                CoopLog.Info($"主机读档：槽位 {slotId}");
+                CoopLog.Info($"主机读档：槽位 {slotId}，{(file == null ? "最新存档" : "备份 " + file)}");
                 MainMenuUIController.Instance.StartNewGameClick();
                 return true;
             }

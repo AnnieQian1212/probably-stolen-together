@@ -185,7 +185,7 @@ namespace ProbablyStolenTogether.Sync
                 var features = store.savedItemFeatureList.Skip(before).ToList();
                 store.savedItemFeatureList.RemoveRange(before, store.savedItemFeatureList.Count - before);
                 byte[] fbytes = features.Count > 0 ? ES3.Serialize<List<ItemFeature>>(features) : new byte[0];
-                CoopSession.Send(new ItemDataMsg { UniqueId = item.uniqueId, Json = json, Features = fbytes }, Delivery.Reliable);
+                CoopSession.Send(new ItemDataMsg { UniqueId = item.uniqueId, Json = json, Features = fbytes, InvCount = CoopWorld.ContentsOf(item).Count }, Delivery.Reliable);
             }
             catch (Exception e)
             {
@@ -245,6 +245,9 @@ namespace ProbablyStolenTogether.Sync
             uint h = 2166136261;
             h = Fnv(h, item.identifier);
             h = Fnv(h, item.unitCount);
+            h = Fnv(h, item.name ?? "");
+            h = Fnv(h, item.shortDescription ?? "");
+            h = Fnv(h, item.flavorText ?? "");
             try
             {
                 var dict = item.state?.dict;
@@ -254,6 +257,8 @@ namespace ProbablyStolenTogether.Sync
                     {
                         var t = kv.Value;
                         if (t == null) continue;
+                        // 每个人自己上次看的是哪个标签页（关窗口时写），不算物品状态
+                        if (kv.Key == "CONTENT_TABS_STRING") continue;
                         h = Fnv(h, kv.Key);
                         h = Fnv(h, t.valueEnabled ? 1 : 0);
                         h = Fnv(h, t.valueInt);
@@ -343,7 +348,37 @@ namespace ProbablyStolenTogether.Sync
                 case RequestKind.GrabItem: HostGrab(req.A); break;
                 case RequestKind.ReleaseItem: if (Holders.TryGetValue(req.A, out int p) && p == 2) Holders.Remove(req.A); break;
                 case RequestKind.UseOnItem: HostUseOnItem(req.A, req.B); break;
+                case RequestKind.AutoPlace: HostAutoPlace(req); break;
             }
+        }
+
+        /// <summary>
+        /// 主机：多选拖放的一件。客机按自己的格子给每件算位置，因为本地并没有真的放，几件会算到同一个空位，
+        /// 主机放了第一件后其余的都被挡回去（用户 2026-11-27：熔炉没法多选矿石拖进去）。所以这里由主机自己找位置，和单人时一样。
+        /// </summary>
+        private static void HostAutoPlace(RequestMsg req)
+        {
+            var item = CoopWorld.FindItem(req.A);
+            var inv = CoopWorld.Resolve(new InvRef((byte)req.B, req.C));
+            if (item == null || inv == null)
+            {
+                CoopLog.Warn($"P2 的放置请求无效：物品 {req.A} 或格子 {req.B}:{req.C} 不存在");
+                ForceResend(item);
+                return;
+            }
+            if (Holders.TryGetValue(item.uniqueId, out int holder) && holder != 2)
+            {
+                CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_item_held");
+                ForceResend(item);
+                return;
+            }
+            int placed = 0;
+            try
+            {
+                using (CoopWorld.Apply()) placed = GraphUtils.TryAcceptAll(inv, item, req.E > 0 ? req.E : -1);
+            }
+            catch (Exception e) { CoopLog.Warn($"替 P2 放 {item.identifier} 出错: {e.Message}"); }
+            if (placed <= 0) ForceResend(item);
         }
 
         /// <summary>
@@ -670,6 +705,8 @@ namespace ProbablyStolenTogether.Sync
         {
             var nodes = JsonUtility.FromJson<SaveState>(m.Json)?.saveItems;
             if (nodes == null || nodes.Count == 0 || nodes[0].uniqueId != existing.uniqueId) return false;
+            // 格子数变了（例如储物舱装了扩展包多出标签页）：结构变了，删了重建
+            if (CoopWorld.ContentsOf(existing).Count != m.InvCount) return false;
 
             // 本地：这件物品和它里面所有的物品，以及每件的父物品
             var local = new Dictionary<int, GameItem> { [existing.uniqueId] = existing };
@@ -709,6 +746,7 @@ namespace ProbablyStolenTogether.Sync
                 it.unitValue = n.unitValue;
                 it.lateUnitValue = n.lateUnitValue;
                 it.backupUnitValue = n.backupUnitValue;
+                CopyTexts(n, it);
                 if (!string.IsNullOrEmpty(n.spritePath) && (n.spritePath != it.spritePath || n.spriteAtlasPath != it.spriteAtlasPath))
                     it.SetSprite(n.spriteAtlasPath, n.spritePath);
             }
@@ -747,6 +785,7 @@ namespace ProbablyStolenTogether.Sync
             existing.unitValue = n.unitValue;
             existing.lateUnitValue = n.lateUnitValue;
             existing.backupUnitValue = n.backupUnitValue;
+            CopyTexts(n, existing);
             if (!string.IsNullOrEmpty(n.spritePath) && (n.spritePath != existing.spritePath || n.spriteAtlasPath != existing.spriteAtlasPath))
                 existing.SetSprite(n.spriteAtlasPath, n.spritePath);
             existing.RemoveAllFeature();
@@ -759,6 +798,14 @@ namespace ProbablyStolenTogether.Sync
                 MachineSync.AfterStateApplied(existing);
             }
             return true;
+        }
+
+        /// <summary>名字、简介、说明（例如警报模块切换、葡萄酒瓶倒空后会改），和游戏读档时一样处理缺失的翻译。</summary>
+        private static void CopyTexts(SaveItemNode n, GameItem it)
+        {
+            if (n.name != null) it.name = LocHelper.RelocalizeIfMissing(n.name);
+            if (n.shortDescription != null) it.shortDescription = LocHelper.RelocalizeIfMissing(n.shortDescription);
+            if (n.flavorText != null) it.flavorText = LocHelper.RelocalizeIfMissing(n.flavorText);
         }
 
         /// <summary>和 PlayerStore.DecodeSaveItem 一样的解码和读档修复步骤，再把物品特征挂回去。</summary>
@@ -888,6 +935,13 @@ namespace ProbablyStolenTogether.Sync
             try { AudioManager.Instance?.TryPlayOne(tool.soundUse); } catch { }
         }
 
+        internal static void ClientRequestAutoPlace(GameItem item, GameInventory target, int amount)
+        {
+            var r = CoopWorld.RefOf(target);
+            if (item == null || !r.IsValid) return;
+            CoopWorld.SendRequest(RequestKind.AutoPlace, a: item.uniqueId, b: r.Kind, c: r.Owner, e: amount);
+        }
+
         internal static void ClientRequestStack(GameItem item, GameItem target, int amount)
         {
             if (item == null || target == null) return;
@@ -957,6 +1011,8 @@ namespace ProbablyStolenTogether.Sync
             int n = amount < 0 ? __instance.numTransfer : Math.Min(amount, __instance.numTransfer);
             if (__instance.targetItem != null)
                 ItemSync.ClientRequestStack(__instance.item, __instance.targetItem, n);
+            else if (__instance.inventory != null && ItemMultiSelectHandler.current != null && ItemMultiSelectHandler.current.IsGroupDragging)
+                ItemSync.ClientRequestAutoPlace(__instance.item, __instance.inventory, n);   // 多选拖放：位置由主机找
             else if (__instance.inventory != null && __instance.itemGridShape != null)
                 ItemSync.ClientRequestMove(__instance.item, __instance.inventory, new GridShapeBuilder(__instance.item.modifiedShape).SetTransform(__instance.itemGridShape), n);
             __result = 0;

@@ -37,8 +37,13 @@ namespace ProbablyStolenTogether.Patches
             return false;
         }
 
-        private static void Postfix()
+        private static void Postfix(bool __runOriginal)
         {
+            // 记一笔存了第几天（查"存档天数倒退"用）
+            if (__runOriginal)
+            {
+                try { CoopLog.Info($"存档：槽位 {PlayerStore.Instance.saveSlotId}，第 {StoreStation.Instance?.dayCounter} 天，信用点 {PlayerStore.Instance.playerCash}"); } catch { }
+            }
             // 主机：夜间结算后的自动存档完成 → 把新的一天发给客机
             if (CoopSession.IsHost) Sync.StoreFlow.OnHostSaved();
         }

@@ -65,6 +65,11 @@ namespace ProbablyStolenTogether.Sync
                 case MachineryStack stack:   // 单选列表也是一种堆叠
                     foreach (var c in stack.elements) Collect(c, list, depth + 1);
                     return;
+                case GridPixelElement grid:  // 动物笼、循环水养殖箱、自动售货机、饮水机的按钮在网格里（以前没找进来，客机点了只在本机执行）
+                    for (int y = 0; y < grid.gridHeight; y++)
+                        for (int x = 0; x < grid.gridWidth; x++)
+                            Collect(grid.GetElement(x, y), list, depth + 1);
+                    return;
             }
         }
 
@@ -160,10 +165,30 @@ namespace ProbablyStolenTogether.Sync
 
         // ───────────── 客机：拦下控件 ─────────────
 
+        /// <summary>
+        /// 只在本机打开一个界面的按钮，照常在本机执行，不转给主机：化学精加工机的"配置"（打开配方菜单，选好的配方再转给主机）。
+        /// 以前转给主机，菜单就开在主机那边（用户 2026-11-27）。
+        /// </summary>
+        private static bool OpensLocalUi(Located at)
+        {
+            var machine = CoopWorld.FindItem(at.MachineId);
+            if (machine == null) return false;
+            switch (machine.identifier)
+            {
+                case "chem_finisher": return at.Index == 0;              // 配置：打开配方菜单
+                case "livestock_feed_dispenser": return at.Index == 1;   // 清空：先弹确认框（确认后的清空把标签转给主机）
+                case "wine_bottle": return at.Index == 0;                // 开始发酵：先在本机检查、提示，真正开始发酵由主机做
+                case "auto_butcher": return at.Index == 27 || at.Index == 28; // 复制/粘贴设置：剪贴板是每个人自己的
+                default: return false;
+            }
+        }
+
         internal static Action ClientButton(MachineryButton button)
         {
             if (!Intercepts || ButtonCallback == null || !Locate(button, out var at)) return null;
+            if (OpensLocalUi(at)) return null;
             Send(button, at, WidgetOp.Button);
+            LocalOpUntil[at.MachineId] = Time.unscaledTime + 2f;
             // 暂时拿掉回调，让按钮照常播放按下的样子和声音，但不执行逻辑；之后放回去
             var cb = ButtonCallback.GetValue(button) as Action;
             ButtonCallback.SetValue(button, null);
@@ -178,6 +203,7 @@ namespace ProbablyStolenTogether.Sync
         internal static bool ClientRadio(MachineryRadioButton radio, bool on, bool notify)
         {
             if (!notify || !Intercepts || radio.isOn == on || !Locate(radio, out var at)) return false;
+            RadioHoldUntil[at.MachineId] = Time.unscaledTime + 2f;
             Send(radio, at, WidgetOp.Radio, on ? 1f : 0f);
             return true;
         }
@@ -186,6 +212,7 @@ namespace ProbablyStolenTogether.Sync
         {
             if (!notify || !Intercepts || !Locate(slider, out var at)) return false;
             Send(slider, at, WidgetOp.Slider, value);
+            LocalOpUntil[at.MachineId] = Time.unscaledTime + 2f;
             return true;
         }
 
@@ -202,6 +229,7 @@ namespace ProbablyStolenTogether.Sync
         {
             if (!notify || !Intercepts || !Locate(range, out var at)) return false;
             Send(range, at, WidgetOp.Range, low, high);
+            LocalOpUntil[at.MachineId] = Time.unscaledTime + 2f;
             return true;
         }
 
@@ -224,8 +252,106 @@ namespace ProbablyStolenTogether.Sync
 
         // ───────────── 主机：照着做 ─────────────
 
+        internal enum ItemActionKind { Activate = 1, StartFermentation = 2, SetTag = 3 }
+
+        /// <summary>"使用"这件物品会改游戏状态、必须由主机做的（交易增幅器、葡萄酒瓶倒空/喝掉）。只打开界面的（纸张、储物协调器、料斗）照常在本机。</summary>
+        internal static bool ActivateOnHost(GameItem item) => item != null && (item.identifier == "deal_maker" || item.identifier == "wine_bottle");
+
+        internal static bool ClientActivate(GameItem item)
+        {
+            if (!Intercepts || !ActivateOnHost(item)) return false;
+            CoopWorld.SendRequest(RequestKind.ItemAction, a: item.uniqueId, b: (int)ItemActionKind.Activate);
+            return true;
+        }
+
+        internal static bool ClientStartFermentation(GameItem item)
+        {
+            if (!Intercepts || item == null) return false;
+            CoopWorld.SendRequest(RequestKind.ItemAction, a: item.uniqueId, b: (int)ItemActionKind.StartFermentation);
+            return true;
+        }
+
+        // ── 设置窗口里改的标签：储物协调器的预设、料斗的设置、储物舱的标签名，客机在本机改完把标签转给主机 ──
+        // 这些窗口（游戏的自定义窗口）在本机打开、本机改，改动最后都落在物品的标签上。以前只改了客机自己的（用户 2026-11-27 让排查所有机器）
+        internal static bool ForwardingTags;
+
+        private static bool ForwardTag(GameItem item, string tag)
+        {
+            if (ForwardingTags) return true;
+            if (string.IsNullOrEmpty(tag)) return false;
+            return tag.StartsWith("HOPPER_") || tag.StartsWith("STORAGE_COORDINATOR_") || tag == "STORAGE_TAB_NAMES_STRING";
+        }
+
+        internal static void ClientTagChanged(GameItem item, string tag)
+        {
+            if (!Intercepts || item == null || !ForwardTag(item, tag)) return;
+            TagState t;
+            try { t = item.GetTagReadonly(tag); } catch { return; }
+            if (t == null) return;
+            string value = string.Join("\u0001", new[]
+            {
+                t.valueEnabled ? "1" : "0", t.valueInt.ToString(), t.valueLong.ToString(),
+                t.valueFloat.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                t.valueDouble.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                t.valueBool ? "1" : "0", t.GetString() ?? "",
+            });
+            CoopWorld.SendRequest(RequestKind.ItemAction, a: item.uniqueId, b: (int)ItemActionKind.SetTag, s: tag + "\u0002" + value);
+        }
+
+        private static void HostSetTag(GameItem item, string payload)
+        {
+            int cut = payload.IndexOf('\u0002');
+            if (cut <= 0) return;
+            string tag = payload.Substring(0, cut);
+            var v = payload.Substring(cut + 1).Split('\u0001');
+            if (v.Length < 7) return;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            item.ModifyTag(tag, s =>
+            {
+                if (int.TryParse(v[1], out int i)) s.SetInt(i);
+                if (long.TryParse(v[2], out long l)) s.SetLong(l);
+                if (float.TryParse(v[3], System.Globalization.NumberStyles.Float, inv, out float f)) s.SetFloat(f);
+                if (double.TryParse(v[4], System.Globalization.NumberStyles.Float, inv, out double d)) s.SetDouble(d);
+                s.SetBool(v[5] == "1");
+                s.SetString(string.Join("\u0001", v, 6, v.Length - 6));
+                if (v[0] == "1") s.Enable(); else s.Disable();
+            });
+        }
+
         internal static void HostHandle(RequestMsg req)
         {
+            if (req.Kind == RequestKind.ItemAction)
+            {
+                var it = CoopWorld.FindItem(req.A);
+                if (it == null) { CoopLog.Warn($"P2 的物品操作无效：物品 {req.A} 不存在"); return; }
+                try
+                {
+                    using (CoopWorld.Apply())
+                    {
+                        switch ((ItemActionKind)req.B)
+                        {
+                            case ItemActionKind.Activate: if (it.MayActivateSlotItem()) it.ActivateSlotItem(); break;
+                            case ItemActionKind.StartFermentation: WineHelper.StartFermentation(it); break;
+                            case ItemActionKind.SetTag: HostSetTag(it, req.S ?? ""); break;
+                        }
+                    }
+                    CoopLog.Info($"P2 对 {it.identifier}#{it.uniqueId} 做了 {(ItemActionKind)req.B}");
+                }
+                catch (Exception e) { CoopLog.Error($"执行 P2 的物品操作 {(ItemActionKind)req.B}（{it.identifier}）出错: {e}"); }
+                return;
+            }
+            if (req.Kind == RequestKind.ChemSelect)
+            {
+                var m = CoopWorld.FindItem(req.A);
+                if (m == null || m.identifier != "chem_finisher" || ChemFinisherRecipe.GetRecipeById(req.S) == null)
+                {
+                    CoopLog.Warn($"P2 选的配方无效：机器 {req.A}，配方 {req.S}");
+                    return;
+                }
+                using (CoopWorld.Apply()) m.ModifyTag("SELECTED_CHEM_ID_TAG", s => s.Enable().SetString(req.S));
+                CoopLog.Info($"P2 把化学精加工机#{m.uniqueId} 设成 {req.S}");
+                return;
+            }
             if (req.Kind == RequestKind.ItemToggle)
             {
                 var item = CoopWorld.FindItem(req.A);
@@ -286,22 +412,99 @@ namespace ProbablyStolenTogether.Sync
             catch (Exception e) { CoopLog.Error($"执行 P2 的机器操作出错（{machine.identifier}，{op}）: {e}"); }
         }
 
+        // ───────────── 客机：开着的机器窗口每秒刷新显示 ─────────────
+        // 游戏把机器界面的刷新（温度、目标温度、配方名……）写在每秒执行一次的物品逻辑里，那段逻辑在客机上关掉了（会和主机重复执行），
+        // 所以客机的加热板一直显示刚载入时的值，看起来调不动（用户 2026-11-27）。这里只刷新显示，不做加热这类逻辑。
+
+        private static float _nextUiTick;
+        private static readonly Dictionary<int, float> RadioHoldUntil = new Dictionary<int, float>();
+        private static bool _uiTickWarned;
+
+        internal static void ClientUiTick()
+        {
+            if (!CoopWorld.ClientActive || Time.unscaledTime < _nextUiTick) return;
+            _nextUiTick = Time.unscaledTime + 1f;
+            bool geneScanner = false;
+            CoopWorld.ForEachItem((item, inv, r) =>
+            {
+                if (item.identifier == "gene_scanner")
+                {
+                    // 基因扫描仪开着时，物品提示里显示基因信息（游戏在每秒的物品逻辑里设这个标志，客机上那段关掉了）
+                    try { if (item.GetTagReadonly("IS_ITEM_TOGGLE_ON_TAG").valueEnabled) geneScanner = true; } catch { }
+                    return;
+                }
+                if (item.identifier != "heating_plate" && item.identifier != "chem_finisher" && item.identifier != "auto_butcher") return;
+                PixelWindow w;
+                try { w = item.contentWindow; } catch { return; }
+                if (w == null || !w.IsVisible()) return;
+                try
+                {
+                    // 化学精加工机的每秒逻辑只改界面文字（配方名、状态），可以直接用；加热板的会加热，只照着刷新显示
+                    // 化学精加工机、自动屠宰机的每秒逻辑只改界面（文字、粘贴按钮），可以直接用；加热板的会加热，只照着刷新显示
+                    if (item.identifier == "heating_plate") RefreshHeatingPlate(item, w);
+                    else { using (CoopWorld.Apply()) item.onOneSecondItemFunc?.Invoke(item, item.parentInventory, null); }
+                }
+                catch (Exception e)
+                {
+                    if (!_uiTickWarned) { _uiTickWarned = true; CoopLog.Warn($"刷新机器界面 {item.identifier} 出错: {e.Message}"); }
+                }
+            });
+            try { if (PlayerStore.Instance != null) PlayerStore.Instance.isGeneScannerScanning = geneScanner; } catch { }
+        }
+
+        /// <summary>和加热板自己的每秒刷新里显示的部分一样（MachineHeatingPlate 的 onOneSecondItemFunc），不改标签、不加热。</summary>
+        private static void RefreshHeatingPlate(GameItem item, PixelWindow w)
+        {
+            if (!(w.childElement is MachineryPanelRow row)) return;
+            int state = item.GetTagReadonly("HEATING_PLATE_STATE").GetInt();
+            bool hold = RadioHoldUntil.TryGetValue(item.uniqueId, out float until) && Time.unscaledTime < until;
+            if (!hold && row.GetPanel("control")?.content is MachineryRadioList modes && state >= 0 && state <= 2 && modes.selected != state)
+                modes.Select(state);
+            if (row.GetPanel("target")?.content is MachineryStack target && target.elements.Count >= 3)
+            {
+                bool adjustable = MachineBlender.GetUpgradeCount(item) >= 2;
+                foreach (int i in new[] { 0, 2 })
+                    if (target.elements[i] is MachineryButton b) { if (adjustable) b.Show(); else b.Hide(); }
+                if (target.elements[1] is MachineryText t)
+                    t.SetText(MetaHelper.FormatTemperature(item.GetTagReadonly("CURRENT_TARGET_TEMP").GetInt()));
+            }
+            if (row.GetPanel("temp")?.content is MachineryText tempLabel)
+            {
+                var slot = (row.GetPanel("container")?.content as MachineryIntake)?.content as GameSlotInventory;
+                tempLabel.SetText(slot?.childItem != null
+                    ? MetaHelper.FormatTemperature((int)slot.childItem.GetTagReadonly("CONTAINER_TEMP_TAG").GetDouble())
+                    : LocHelper.GetLocalizedMechanic("mech_heating_plate_temp_na"));
+            }
+        }
+
         // ───────────── 客机：主机改了机器之后刷新控件 ─────────────
 
         /// <summary>
         /// 机器的设置（温度、模式……）存在机器的标签里，控件只在读档时（onLoaded）从标签读一次。
         /// 客机收到主机改过的标签后调用一次，控件才会显示主机那边的值。
         /// </summary>
+        // 客机刚在这台机器上做了操作：2 秒内不按主机的旧状态刷新控件（拖滑块时会来回跳）
+        private static readonly Dictionary<int, float> LocalOpUntil = new Dictionary<int, float>();
+
         internal static void AfterStateApplied(GameItem item)
         {
             if (item == null) return;
+            PixelWindow window;
             PixelElement root;
-            try { root = item.contentWindow?.childElement; }
+            try { window = item.contentWindow; root = window?.childElement; }
             catch { return; }
-            if (!(root is MachineryPanelRow) || item.onLoaded == null) return;
+            if (window == null) return;
             try
             {
-                using (CoopWorld.Apply()) item.onLoaded(item);
+                using (CoopWorld.Apply())
+                {
+                    bool busy = LocalOpUntil.TryGetValue(item.uniqueId, out float until) && Time.unscaledTime < until;
+                    if (root is MachineryPanelRow && item.onLoaded != null && !busy) item.onLoaded(item);
+                    // 自动售货机、饮水机：现金数只在打开窗口时显示一次
+                    if ((item.identifier == "vending_machine" || item.identifier == "vending_fountain") && window.IsVisible()) window.openCallback?.Invoke();
+                    // 储物舱：标签名
+                    if (item.identifier.StartsWith("storage_bay") || item.identifier == "hypertech_bay") StorageExpansionHelper.InitTabNames(item);
+                }
             }
             catch (Exception e) { CoopLog.Warn($"刷新机器 {item.identifier} 的控件出错: {e.Message}"); }
         }
@@ -372,6 +575,53 @@ namespace ProbablyStolenTogether.Sync
     {
         private static void Prefix(MachineryRangeSlider __instance, out Action<float, float> __state) => __state = MachineSync.ClientRangeRelease(__instance);
         private static void Postfix(MachineryRangeSlider __instance, Action<float, float> __state) { if (__state != null) __instance.onReleased = __state; }
+    }
+
+    // 化学精加工机的配方菜单（在客机本机打开）：选好的配方请主机设到机器上；本机也照样设一下，界面马上有反应
+    [HarmonyPatch(typeof(ChemFinisherUIManager), nameof(ChemFinisherUIManager.OnChemRecipeSelected))]
+    internal static class Machine_ChemSelect
+    {
+        private static void Prefix(ChemFinisherUIManager __instance, string identifier)
+        {
+            if (!ItemSync.ClientInterceptsMoves || __instance.currentItem == null) return;
+            CoopWorld.SendRequest(RequestKind.ChemSelect, a: __instance.currentItem.uniqueId, s: identifier);
+        }
+    }
+
+    // "使用"物品：交易增幅器、葡萄酒瓶由主机做
+    [HarmonyPatch(typeof(GameItem), nameof(GameItem.ActivateSlotItem))]
+    internal static class Machine_Activate
+    {
+        private static bool Prefix(GameItem __instance) => !MachineSync.ClientActivate(__instance);
+    }
+
+    // 葡萄酒瓶开始发酵（本机检查通过后）：由主机做（会用掉原料、关掉窗口）
+    [HarmonyPatch(typeof(WineHelper), nameof(WineHelper.StartFermentation))]
+    internal static class Machine_WineStart
+    {
+        private static bool Prefix(GameItem item) => !MachineSync.ClientStartFermentation(item);
+    }
+
+    // 设置窗口里改的标签转给主机（储物协调器预设、料斗设置、储物舱标签名）
+    [HarmonyPatch(typeof(GameItem), nameof(GameItem.ModifyTag), new[] { typeof(string), typeof(Action<TagState>), typeof(bool) })]
+    internal static class Machine_TagChanged
+    {
+        private static void Postfix(GameItem __instance, string tagName) => MachineSync.ClientTagChanged(__instance, tagName);
+    }
+
+    // 饲料机"清空"、自动屠宰机"粘贴设置"：本机执行（马上看到），执行期间改的标签全部转给主机
+    [HarmonyPatch(typeof(MachineFeedDispenser), nameof(MachineFeedDispenser.EmptyStorage))]
+    internal static class Machine_FeedEmpty
+    {
+        private static void Prefix() { if (ItemSync.ClientInterceptsMoves) MachineSync.ForwardingTags = true; }
+        private static void Postfix() => MachineSync.ForwardingTags = false;
+    }
+
+    [HarmonyPatch(typeof(MachineAutoButcher), nameof(MachineAutoButcher.PasteSettings))]
+    internal static class Machine_ButcherPaste
+    {
+        private static void Prefix() { if (ItemSync.ClientInterceptsMoves) MachineSync.ForwardingTags = true; }
+        private static void Postfix() => MachineSync.ForwardingTags = false;
     }
 
     // 物品开关（机器电源、喂食器自动搅拌等）

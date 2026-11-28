@@ -142,6 +142,10 @@ namespace ProbablyStolenTogether.Sync
             b.AddFlexibleSpace();
             b.End();
             _window = b.Show();
+            // 只能点同意或拒绝（用户 2026-11-27）：去掉窗口右上角的关闭按钮
+            try { if (_window?.frame?.closeButton != null) _window.frame.closeButton.gameObject.SetActive(false); }
+            catch (Exception e) { CoopLog.Warn("隐藏投票窗口的关闭按钮出错: " + e.Message); }
+            UI.TopMost.Apply(_window);
             UI.UiFocus.ClearSelection();
 #if COOP_DEV
             Debugging.AutoTest.OnVoteShown(id, Answer);
@@ -150,13 +154,21 @@ namespace ProbablyStolenTogether.Sync
 
 #if COOP_DEV
         /// <summary>自动测试用：投票窗口开着，而且在最上面的 overlay 层。</summary>
-        internal static bool DevDialogOnTop() => _window != null && _window.IsAlive && _window.root != null && _window.root.GetComponentInParent<Canvas>()?.rootCanvas?.sortingOrder >= 900;
+        // 投票窗口自己带一个单独排序的子画布（UI.TopMost）：屏幕不是 16:9 时挂在 Dock 层下面，最外层画布的排序是 -100，要看窗口自己的
+        internal static bool DevDialogOnTop()
+        {
+            if (_window == null || !_window.IsAlive || _window.root == null) return false;
+            var own = _window.root.GetComponent<Canvas>();
+            if (own != null && own.overrideSorting) return own.sortingOrder >= 900;
+            return _window.root.GetComponentInParent<Canvas>()?.rootCanvas?.sortingOrder >= 900;
+        }
 
         internal static string DevDialogInfo()
         {
             if (_window == null || !_window.IsAlive || _window.root == null) return "没有投票窗口";
+            var own = _window.root.GetComponent<Canvas>();
             var c = _window.root.GetComponentInParent<Canvas>()?.rootCanvas;
-            return c == null ? "找不到画布" : $"画布 {c.name}，排序 {c.sortingOrder}";
+            return $"外层画布 {c?.name}（{c?.sortingOrder}），窗口自己的画布排序 {(own != null && own.overrideSorting ? own.sortingOrder.ToString() : "无")}";
         }
 #endif
 

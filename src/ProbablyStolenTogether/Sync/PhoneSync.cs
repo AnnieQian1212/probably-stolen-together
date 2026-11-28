@@ -15,7 +15,7 @@ namespace ProbablyStolenTogether.Sync
     /// </summary>
     internal static class PhoneSync
     {
-        internal enum PhoneOp { Start = 1, FinishTyping = 2, HideChoices = 3, End = 4 }
+        internal enum PhoneOp { Start = 1, FinishTyping = 2, HideChoices = 3, End = 4, Close = 5, NoAnswer = 6 }
 
         /// <summary>客机：正在照着主机显示一通电话。</summary>
         private static bool _clientInCall;
@@ -58,13 +58,19 @@ namespace ProbablyStolenTogether.Sync
         {
             var pm = PhoneUIManager.Instance;
             if (pm == null || number == 0) return;
+            // 接不接由主机按自己的联系人状态决定（客机的状态可能是旧的：例如王哥那里刚买的供货商，客机这边还是"不接"）
+            if (!PhoneUIManager.WillAnswerCall(number))
+            {
+                CoopLog.Info($"P2 打的电话 {number} 没人接");
+                HostSendOp(PhoneOp.NoAnswer);
+                return;
+            }
             try
             {
                 using (CoopWorld.Apply())
                 {
                     if (pm.phonePanel != null && !pm.phonePanel.activeSelf) pm.OpenUI();
                     if (IsTalking(pm)) pm.StopCall();
-                    if (!PhoneUIManager.WillAnswerCall(number)) { CoopLog.Info($"P2 打的电话 {number} 没人接"); return; }
                     pm.StartPhoneDialog(number);
                     if (IsTalking(pm) && pm.statusDisplay != null) pm.statusDisplay.text = LocHelper.GetLocalizedUI("ui_phone_in_call");
                 }
@@ -124,6 +130,9 @@ namespace ProbablyStolenTogether.Sync
                     case RequestKind.PhoneHang:
                         if (IsTalking(pm)) using (CoopWorld.Apply()) pm.StopCall();
                         break;
+                    case RequestKind.PhoneBookRefresh:
+                        HostSendPhoneBook();
+                        break;
                 }
             }
             catch (Exception e) { CoopLog.Error($"执行 P2 的电话操作 {req.Kind} 出错: {e}"); }
@@ -164,6 +173,16 @@ namespace ProbablyStolenTogether.Sync
                             dm.HideAllDialogUI();
                             pm.OnPhoneDialogEnd();
                             break;
+                        case PhoneOp.Close:
+                            // 主机在通话中把电话放下了（例如王哥电话里打开升级页面时，游戏会把电话收起来）：客机也收起来
+                            _clientInCall = false;
+                            if (pm.phonePanel != null && pm.phonePanel.activeSelf) pm.CloseUI();
+                            break;
+                        case PhoneOp.NoAnswer:
+                            _clientInCall = false;
+                            try { pm.phoneClientDrop?.Play(); } catch { }
+                            if (pm.statusDisplay != null) pm.statusDisplay.text = LocHelper.GetLocalizedUI("ui_phone_no_answer");
+                            break;
                     }
                 }
             }
@@ -186,6 +205,51 @@ namespace ProbablyStolenTogether.Sync
                 }
             }
             catch (Exception e) { CoopLog.Warn("显示电话对话出错: " + e.Message); }
+        }
+
+        // ───────────── 联系人状态（主机 → 客机） ─────────────
+        // 供货商（红魔鬼代表、科尔森、戴尔、阿西施）要在王哥那里买了升级才开通，开通、冷却、打过没打过都只在主机上改；
+        // 以前客机的电话本一直是旧的，客机一拨就"没人接"，根本到不了主机（用户 2026-11-27）
+
+        internal static void HostSendPhoneBook()
+        {
+            if (!CoopWorld.HostActive) return;
+            var dict = PlayerStore.Instance?.PhoneClientDict;
+            if (dict == null) return;
+            var sb = new System.Text.StringBuilder();
+            foreach (var kv in dict)
+            {
+                var c = kv.Value;
+                if (c == null) continue;
+                if (sb.Length > 0) sb.Append(';');
+                sb.Append(kv.Key).Append(':').Append((int)c.phoneState).Append(':').Append(c.currentCooldown).Append(':')
+                  .Append(c.dialedBefore ? 1 : 0).Append(':').Append(c.amountSpent).Append(':').Append(c.stockType);
+            }
+            CoopWorld.SendEvent(EventKind.PhoneBook, s: sb.ToString());
+        }
+
+        internal static void ClientApplyPhoneBook(string data)
+        {
+            var dict = PlayerStore.Instance?.PhoneClientDict;
+            if (dict == null || string.IsNullOrEmpty(data) || !CoopWorld.ClientActive) return;
+            foreach (var entry in data.Split(';'))
+            {
+                var p = entry.Split(':');
+                if (p.Length < 6 || !long.TryParse(p[0], out long number) || !dict.TryGetValue(number, out var c) || c == null) continue;
+                if (int.TryParse(p[1], out int state)) c.phoneState = (StorePhoneClient.PhoneState)state;
+                if (int.TryParse(p[2], out int cd)) c.currentCooldown = cd;
+                c.dialedBefore = p[3] == "1";
+                if (int.TryParse(p[4], out int spent)) c.amountSpent = spent;
+                if (int.TryParse(p[5], out int stock)) c.stockType = stock;
+            }
+        }
+
+        /// <summary>客机：拨通了一个存在的号码。接不接、接了说什么都由主机决定，直接请主机打。</summary>
+        internal static bool ClientHandleCall(long number)
+        {
+            if (!Gate.Client() || !StorePhoneClient.IsNumberExist(number)) return false;
+            CoopWorld.SendRequest(RequestKind.PhoneCall, s: number.ToString());
+            return true;
         }
 
         /// <summary>客机：推进对话。正在打字时本机先把这一句显示完整；推进到下一句由主机做。</summary>
@@ -260,11 +324,47 @@ namespace ProbablyStolenTogether.Sync
         private static bool Prefix() => !(Gate.Client() && PhoneSync.ClientMirroring);
     }
 
+    // 拨号后游戏判断"有没有人接"：客机的联系人状态可能是旧的，直接请主机打
+    [HarmonyPatch(typeof(PhoneUIManager), nameof(PhoneUIManager.HandleCall))]
+    internal static class Phone_HandleCall
+    {
+        private static bool Prefix(long currentNumber) => !PhoneSync.ClientHandleCall(currentNumber);
+    }
+
+    // 客机拿起电话：请主机把联系人状态发过来（电话本里显示谁、谁在冷却）
+    [HarmonyPatch(typeof(PhoneUIManager), nameof(PhoneUIManager.OpenUI))]
+    internal static class Phone_OpenUI
+    {
+        private static void Postfix() { if (Gate.Client()) CoopWorld.SendRequest(RequestKind.PhoneBookRefresh); }
+    }
+
+    // 主机在通话中放下电话：客机也放下
+    [HarmonyPatch(typeof(PhoneUIManager), nameof(PhoneUIManager.CloseUI))]
+    internal static class Phone_CloseUI
+    {
+        private static void Prefix(PhoneUIManager __instance)
+        {
+            if (CoopSession.IsHost && Gate.HostBroadcast() && PhoneSync.IsTalking(__instance)) PhoneSync.HostSendOp(PhoneSync.PhoneOp.Close);
+        }
+    }
+
     // 对话结束、主机挂断：两边一起挂
     [HarmonyPatch(typeof(PhoneUIManager), nameof(PhoneUIManager.OnPhoneDialogEnd))]
     internal static class Phone_DialogEnd
     {
-        private static void Postfix() { if (CoopSession.IsHost && Gate.HostBroadcast()) PhoneSync.HostSendOp(PhoneSync.PhoneOp.End); }
+        private static void Postfix()
+        {
+            if (!CoopSession.IsHost || !Gate.HostBroadcast()) return;
+            PhoneSync.HostSendOp(PhoneSync.PhoneOp.End);
+            PhoneSync.HostSendPhoneBook();   // 打完电话：供货商进冷却、打过了
+        }
+    }
+
+    // 供货商下单（进冷却）
+    [HarmonyPatch(typeof(StorePhoneClient), nameof(StorePhoneClient.UseService))]
+    internal static class Phone_UseService
+    {
+        private static void Postfix() { if (CoopSession.IsHost && Gate.HostBroadcast()) PhoneSync.HostSendPhoneBook(); }
     }
 
     [HarmonyPatch(typeof(PhoneUIManager), nameof(PhoneUIManager.StopCall))]

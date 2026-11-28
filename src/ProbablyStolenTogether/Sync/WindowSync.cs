@@ -111,9 +111,11 @@ namespace ProbablyStolenTogether.Sync
         /// <summary>告诉对方：本机打开/关上了这件物品的窗口（重复的不发）。</summary>
         private static void SendItemWindow(GameItem item, bool open)
         {
-            if (item == null || !CoopSession.IsConnected || _mirroring) return;
+            if (item == null || !CoopSession.IsConnected) return;
             int id = item.uniqueId;
+            // 照着对方开关的窗口也要记下来：以前照着对方打开的窗口不记，本机再关上时就不会告诉对方（用户 2026-11-27：窗口关闭也需要同步）
             if (open ? !LocalOpen.Add(id) : !LocalOpen.Remove(id)) return;
+            if (_mirroring) return;
             string label;
             try { label = item.GetDisplayName(); } catch { label = item.identifier; }
             CoopSession.Send(new WindowMarkMsg { ItemId = id, Open = open, Label = label }, Delivery.Reliable);

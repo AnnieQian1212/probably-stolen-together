@@ -71,6 +71,7 @@ namespace ProbablyStolenTogether.Sync
             b.AddHeader(L.T("wait_header", name));
             b.AddLabel(L.T("wait_reconnecting"));
             _window = b.Show();
+            UI.TopMost.Apply(_window);
             UI.UiFocus.ClearSelection();
         }
 
