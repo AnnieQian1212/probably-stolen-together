@@ -61,6 +61,8 @@ D:\github-repo\probably-stolen-together\tools\WorkshopTags\bin\Release\net10.0\w
 
 编译（工具没编译过时）：`dotnet build tools\WorkshopTags -c Release`
 
+标签不改模组文件，游戏按文件指纹认模组，所以玩家不用重新批准。但开发者的人工审核怎么判断看不到，为了不多一次审核：**等下次发新版本时，steamcmd 上传完马上运行这个工具**，一起审。
+
 ---
 
 ## 怎么上传（steamcmd）
