@@ -47,9 +47,19 @@ v0.1.6
 - Both players need this version to connect.
 ```
 
-## 标签建议
+## 标签
 
-创意工坊上传时如果能选标签：`Multiplayer`、`Co-op`、`Gameplay`（按游戏提供的标签选）。
+steamcmd 的上传配置和网页都改不了标签，用 `tools\WorkshopTags` 这个小工具（通过已登录的 Steam 客户端设置，不用密码，也不会把客户端挤下线）。Steam 客户端要开着并且在线。
+
+```
+D:\github-repo\probably-stolen-together\tools\WorkshopTags\bin\Release\net10.0\win-x64\WorkshopTags.exe
+```
+
+- 不带参数：设成 `Mod`、`Gameplay`、`Multiplayer`、`Co-op`
+- 带参数：设成指定的标签，例如 `WorkshopTags.exe Mod Gameplay Multiplayer Co-op QoL`（会替换掉原来所有的标签）
+- `--check`：只检查能不能连上 Steam，什么都不改
+
+编译（工具没编译过时）：`dotnet build tools\WorkshopTags -c Release`
 
 ---
 
