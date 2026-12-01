@@ -432,12 +432,28 @@ namespace ProbablyStolenTogether.Sync
                 ForceResend(item);
                 return;
             }
+            // 客机发来的物品种类对不上：客机那件是本地生成、编号碰巧和主机的另一件物品一样，不能把主机这件挪走
+            if (!string.IsNullOrEmpty(req.S) && item.identifier != req.S)
+            {
+                CoopLog.Warn($"P2 的移动请求物品对不上：编号 {req.A} 在主机是 {item.identifier}，客机是 {req.S}，忽略");
+                return;
+            }
             if (Holders.TryGetValue(item.uniqueId, out int holder) && holder != 2)
             {
                 CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_item_held");
                 ForceResend(item);
                 return;
             }
+            // 已经在目标位置（客机把东西拖到容器图标上时同一个请求会连发几十次）：不再取出放回，免得格子钩子反复跑
+            try
+            {
+                if (ReferenceEquals(item.parentInventory, inv) && (amount <= 0 || amount >= item.unitCount))
+                {
+                    CoopWorld.ReadPos(item, out int x0, out int y0, out int o0, out bool f0);
+                    if (x0 == x && y0 == y && o0 == o && f0 == f) return;
+                }
+            }
+            catch { }
             try
             {
                 var shape = new GridShapeBuilder(item.modifiedShape).SetTransform(x, y, f, o).Build();
@@ -753,7 +769,7 @@ namespace ProbablyStolenTogether.Sync
                 it.backupUnitValue = n.backupUnitValue;
                 CopyTexts(n, it);
                 if (!string.IsNullOrEmpty(n.spritePath) && (n.spritePath != it.spritePath || n.spriteAtlasPath != it.spriteAtlasPath))
-                    it.SetSprite(n.spriteAtlasPath, n.spritePath);
+                    ApplySprite(it, n);
             }
 
             // 特征以主机为准：先清掉，再按 uniqueId 挂回去
@@ -792,7 +808,7 @@ namespace ProbablyStolenTogether.Sync
             existing.backupUnitValue = n.backupUnitValue;
             CopyTexts(n, existing);
             if (!string.IsNullOrEmpty(n.spritePath) && (n.spritePath != existing.spritePath || n.spriteAtlasPath != existing.spriteAtlasPath))
-                existing.SetSprite(n.spriteAtlasPath, n.spritePath);
+                ApplySprite(existing, n);
             existing.RemoveAllFeature();
             if (m.Features != null && m.Features.Length > 0)
                 foreach (var f in ES3.Deserialize<List<ItemFeature>>(m.Features))
@@ -806,6 +822,17 @@ namespace ProbablyStolenTogether.Sync
         }
 
         /// <summary>名字、简介、说明（例如警报模块切换、葡萄酒瓶倒空后会改），和游戏读档时一样处理缺失的翻译。</summary>
+        /// <summary>
+        /// 换成主机的图，形状也跟主机：游戏改外观时（老鼠被杀或长大、鱼长大）用的是 SetSpriteAndShape，
+        /// 以前客机只换图，占的格子还是旧尺寸，拖放判断和主机不一致。
+        /// </summary>
+        private static void ApplySprite(GameItem it, SaveItemNode n)
+        {
+            it.SetSprite(n.spriteAtlasPath, n.spritePath);
+            try { if (n.itemShape != null) it.SetShape(n.itemShape.Build()); }
+            catch (Exception e) { CoopLog.Warn($"按主机设置 {it.identifier} 的形状出错: {e.Message}"); }
+        }
+
         private static void CopyTexts(SaveItemNode n, GameItem it)
         {
             if (n.name != null) it.name = LocHelper.RelocalizeIfMissing(n.name);
@@ -890,9 +917,9 @@ namespace ProbablyStolenTogether.Sync
                 foreach (var kv in Orphans.ToList())
                 {
                     if (now - kv.Value < OrphanGrace) continue;
+                    if (LocalHeld != null && LocalHeld.uniqueId == kv.Key) continue;
                     Orphans.Remove(kv.Key);
                     if (!index.TryGetValue(kv.Key, out var item)) continue;
-                    if (LocalHeld != null && LocalHeld.uniqueId == kv.Key) continue;
                     if (HostLocations.TryGetValue(kv.Key, out var loc))
                     {
                         var inv = CoopWorld.Resolve(loc.Inv, index);
@@ -923,7 +950,21 @@ namespace ProbablyStolenTogether.Sync
             if (!HostLocations.ContainsKey(item.uniqueId) && LoggedLocalOnly.Add(item.uniqueId))
                 CoopLog.Warn($"客机想移动一件主机没有的物品：{item.identifier}#{item.uniqueId} → {r}（可能是客机本地生成的）\n" + StackTraceUtility.ExtractStackTrace());
             int pos = RequestMsg.PackPos(shape.minX, shape.minY, shape.orientation, shape.flipped);
-            CoopWorld.SendRequest(RequestKind.MoveItem, a: item.uniqueId, b: r.Kind, c: r.Owner, d: pos, e: amount);
+            if (IsRepeat(RequestKind.MoveItem, item.uniqueId, r.Kind, r.Owner, pos)) return;
+            CoopWorld.SendRequest(RequestKind.MoveItem, a: item.uniqueId, b: r.Kind, c: r.Owner, d: pos, e: amount, s: item.identifier ?? "");
+        }
+
+        // 同一帧里完全一样的请求（拖到容器图标上放下时，游戏的循环靠返回值退出，客机拦下后返回 0，会连发 40 次）只发一次
+        private static int _lastReqFrame = -1;
+        private static (RequestKind, int, int, int, int) _lastReq;
+
+        private static bool IsRepeat(RequestKind kind, int a, int b, int c, int d)
+        {
+            var key = (kind, a, b, c, d);
+            if (_lastReqFrame == Time.frameCount && _lastReq.Equals(key)) return true;
+            _lastReqFrame = Time.frameCount;
+            _lastReq = key;
+            return false;
         }
 
         private static readonly HashSet<int> LoggedLocalOnly = new HashSet<int>();
@@ -943,6 +984,7 @@ namespace ProbablyStolenTogether.Sync
         internal static void ClientRequestAutoPlace(GameItem item, GameInventory target, int amount)
         {
             var r = CoopWorld.RefOf(target);
+            if (item != null && IsRepeat(RequestKind.AutoPlace, item.uniqueId, r.Kind, r.Owner, 0)) return;
             if (item == null || !r.IsValid) return;
             CoopWorld.SendRequest(RequestKind.AutoPlace, a: item.uniqueId, b: r.Kind, c: r.Owner, e: amount);
         }
@@ -960,6 +1002,104 @@ namespace ProbablyStolenTogether.Sync
             LocalHeld = item;
             _dragHandler = handler;
             if (CoopWorld.ClientActive && item != null) CoopWorld.SendRequest(RequestKind.GrabItem, a: item.uniqueId);
+        }
+
+        // ───── 整组平移、整理 ─────
+        // 游戏的做法是先把一组物品全部移出，再一件件放到新位置。以前客机把这拆成一件件的移动请求，主机逐件检查时被同组里
+        // 还没挪走的物品挡住，只挪了一部分；客机这边移出的物品又被当成幽灵删掉、整件重建，会卡一下。现在整组交给主机做。
+
+        internal static void ClientGroupPlace(GameInventory inv, List<GameItemElement> items, int dx, int dy)
+        {
+            var r = CoopWorld.RefOf(inv);
+            if (!r.IsValid || items == null) return;
+            var parts = new List<string>();
+            foreach (var it in items)
+            {
+                if (it == null || it.IsDestroyed()) continue;
+                CoopWorld.ReadPos(it, out int x, out int y, out int o, out bool f);
+                parts.Add(it.uniqueId + "," + RequestMsg.PackPos(x + dx, y + dy, o, f));
+            }
+            if (parts.Count > 0) CoopWorld.SendRequest(RequestKind.GroupPlace, b: r.Kind, c: r.Owner, s: string.Join(";", parts));
+        }
+
+        internal static void HostGroupPlace(RequestMsg req)
+        {
+            var inv = CoopWorld.Resolve(new InvRef((byte)req.B, req.C));
+            if (inv == null || string.IsNullOrEmpty(req.S)) return;
+            var moves = new List<(GameItem item, GridShape shape, GameInventory fromInv, GridShape fromShape)>();
+            foreach (var part in req.S.Split(';'))
+            {
+                var p = part.Split(',');
+                if (p.Length < 2 || !int.TryParse(p[0], out int id) || !int.TryParse(p[1], out int packed)) continue;
+                var item = CoopWorld.FindItem(id);
+                if (item == null || (Holders.TryGetValue(id, out int h) && h != 2)) { ForceResend(item); return; }
+                RequestMsg.UnpackPos(packed, out int x, out int y, out int o, out bool f);
+                moves.Add((item, new GridShapeBuilder(item.modifiedShape).SetTransform(x, y, f, o).Build(), item.parentInventory, item.modifiedShape));
+            }
+            if (moves.Count == 0) return;
+            using (CoopWorld.Apply())
+            using (CoopWorld.AsActor(2))
+            {
+                foreach (var m in moves) m.item.parentInventory?.Expel(m.item);
+                int placed = 0;
+                bool ok = true;
+                foreach (var m in moves)
+                {
+                    var marker = inv.TryInventorySlot(m.item, m.item.unitCount, m.shape, null);
+                    if (marker == null || !marker.IsValid()) { ok = false; break; }
+                    m.item.modifiedShape = m.shape;
+                    inv.UncheckedAccept(m.item);
+                    placed++;
+                }
+                if (!ok)
+                {
+                    // 放不下（主机这边格子不一样）：全部放回原位
+                    for (int i = 0; i < placed; i++) inv.Expel(moves[i].item);
+                    foreach (var m in moves)
+                    {
+                        m.item.modifiedShape = m.fromShape;
+                        m.fromInv?.UncheckedAccept(m.item);
+                    }
+                    CoopLog.Info("P2 的整组平移放不下，物品留在原位");
+                }
+            }
+            ForceResend(null);
+        }
+
+        internal static void ClientSort(GameGridInventory inv, bool bigFirst, bool fromEnd, bool undo)
+        {
+            var r = CoopWorld.RefOf(inv);
+            if (!r.IsValid) return;
+            CoopWorld.SendRequest(RequestKind.SortInv, a: (bigFirst ? 1 : 0) | (fromEnd ? 2 : 0) | (undo ? 4 : 0), b: r.Kind, c: r.Owner);
+        }
+
+        internal static void HostSort(RequestMsg req)
+        {
+            var inv = CoopWorld.Resolve(new InvRef((byte)req.B, req.C)) as GameGridInventory;
+            if (inv == null) return;
+            using (CoopWorld.Apply())
+            using (CoopWorld.AsActor(2))
+            {
+                if ((req.A & 4) != 0) { if (InventorySortHelper.CanUndo(inv)) InventorySortHelper.Undo(inv); }
+                else if (InventorySortHelper.CanSort(inv)) InventorySortHelper.Sort(inv, (req.A & 1) != 0, (req.A & 2) != 0);
+            }
+            ForceResend(null);
+        }
+
+        /// <summary>多选拖动开始/结束：客机申请/释放每一件的锁；主机把每一件记成自己拿着。</summary>
+        internal static void OnGroupDrag<T>(List<T> items, bool start) where T : GameItem
+        {
+            if (items == null || !CoopSession.IsConnected) return;
+            foreach (var it in items)
+            {
+                if (it == null) continue;
+                if (CoopWorld.ClientActive) CoopWorld.SendRequest(start ? RequestKind.GrabItem : RequestKind.ReleaseItem, a: it.uniqueId);
+                else if (CoopSession.IsHost)
+                {
+                    if (start) { if (!Holders.TryGetValue(it.uniqueId, out int h) || h != 2) Holders[it.uniqueId] = 1; }
+                    else HostReleased(it);
+                }
+            }
         }
 
         internal static void OnLocalDragEnd(GameItem item)
@@ -1106,6 +1246,74 @@ namespace ProbablyStolenTogether.Sync
         {
             if (CoopSession.IsConnected && ___isDragging) ItemSync.OnLocalDragStart(__instance, ___currentItem);
         }
+    }
+
+    [HarmonyPatch(typeof(ItemMultiSelectHandler), "CommitPrecisePlacement")]
+    internal static class Items_GroupPlace
+    {
+        private static bool Prefix(GameInventory inventory, int deltaX, int deltaY, List<GameItemElement> ___selectedItems)
+        {
+            if (!ItemSync.ClientInterceptsMoves) return true;
+            ItemSync.ClientGroupPlace(inventory, ___selectedItems, deltaX, deltaY);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(InventorySortHelper), nameof(InventorySortHelper.Sort))]
+    internal static class Items_Sort
+    {
+        private static bool Prefix(GameGridInventory inventory, bool bigFirst, bool fromEnd, ref bool __result)
+        {
+            if (!ItemSync.ClientInterceptsMoves) return true;
+            ItemSync.ClientSort(inventory, bigFirst, fromEnd, undo: false);
+            __result = true;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(InventorySortHelper), nameof(InventorySortHelper.Undo))]
+    internal static class Items_SortUndo
+    {
+        private static bool Prefix(GameGridInventory inventory, ref bool __result)
+        {
+            if (!ItemSync.ClientInterceptsMoves) return true;
+            ItemSync.ClientSort(inventory, false, false, undo: true);
+            __result = true;
+            return false;
+        }
+    }
+
+    // 取消拖动不经过 EndDrag：以前不释放锁，主机到换日前都拖不动这件物品
+    [HarmonyPatch(typeof(ItemMouseDragHandler), "AbortDrag")]
+    internal static class Items_AbortDrag
+    {
+        private static void Prefix(GameItemElement ___currentItem, bool ___isDragging, out GameItem __state)
+        {
+            __state = ___isDragging ? ___currentItem : null;
+        }
+
+        private static void Postfix(GameItem __state)
+        {
+            if (CoopSession.IsConnected && __state != null) ItemSync.OnLocalDragEnd(__state);
+        }
+    }
+
+    // 多选拖动不经过 StartDrag：以前两边都不加锁
+    [HarmonyPatch(typeof(ItemMultiSelectHandler), "StartGroupDrag")]
+    internal static class Items_GroupDragStart
+    {
+        private static void Postfix(List<GameItemElement> ___selectedItems) => ItemSync.OnGroupDrag(___selectedItems, start: true);
+    }
+
+    [HarmonyPatch(typeof(ItemMultiSelectHandler), "EndGroupDrag")]
+    internal static class Items_GroupDragEnd
+    {
+        private static void Prefix(List<GameItemElement> ___selectedItems, out List<GameItem> __state)
+        {
+            __state = ___selectedItems?.Cast<GameItem>().ToList();
+        }
+
+        private static void Postfix(List<GameItem> __state) => ItemSync.OnGroupDrag(__state, start: false);
     }
 
     [HarmonyPatch(typeof(ItemMouseDragHandler), "EndDrag")]

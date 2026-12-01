@@ -632,6 +632,8 @@ namespace ProbablyStolenTogether.Net
         AppraisalAllow = 65, // 鉴定证书窗口勾选/取消一种鉴定物品：S=类型 id, A=1 允许
         CommissaryRedeem = 66, // 配给站兑换全部：A=1 食品券 / 2 彩票
         FillStoreRequest = 67, // 电脑上交付订单：A=订单在 PlayerStore.storeRequests 里的位置
+        GroupPlace = 68,     // 多选在同一个格子里整组平移：B/C=格子, S="物品 id,打包位置;..."
+        SortInv = 69,        // 右键整理/撤销整理：B/C=格子, A=位（1 大的在前, 2 从后往前, 4 撤销）
     }
 
     public sealed class RequestMsg : IMessage

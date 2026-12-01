@@ -238,6 +238,8 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.AppraisalAllow: ItemUse.HostAppraisalAllow(req.S, req.A != 0); break;
                         case RequestKind.CommissaryRedeem: ItemUse.HostCommissaryRedeem(req.A); break;
                         case RequestKind.FillStoreRequest: PlayerMirror.HostFillRequest(req.A); break;
+                        case RequestKind.GroupPlace: ItemSync.HostGroupPlace(req); break;
+                        case RequestKind.SortInv: ItemSync.HostSort(req); break;
                         case RequestKind.Report: using (CoopWorld.Apply()) StoreSecButton.Instance?.OnClick(); break;
                         case RequestKind.Shotgun: HostShotgun(req.A != 0); break;
                         case RequestKind.ShotgunFire: HostFire(); break;
