@@ -25,6 +25,7 @@ namespace ProbablyStolenTogether
             WindowSync.Init();
             PhoneSync.Init();
             DisconnectFlow.Init();
+            PlayerMirror.Init();
             Debugging.Checksums.Init();
             CoopLog.Info($"{ModInfo.Name} v{ModInfo.Version} 初始化（Unity {Application.unityVersion}，游戏 {Application.version} / {PlayerStore.VERSION}，协议 {Net.Protocol.Version}）");
         }

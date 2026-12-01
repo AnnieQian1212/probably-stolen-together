@@ -186,14 +186,39 @@ namespace ProbablyStolenTogether.Sync
             _window = null;
         }
 
+        private static string WithWarning(string text, string warning) => string.IsNullOrEmpty(warning) ? text : text + "\n" + warning;
+
+        // 原版的警告以前只有发起的人看得到（发起前自己确认过），同意的一方看不到就点了同意。
+        // 两边的格子是同步的，所以各自按本机的格子算、用本机的语言显示
+
+        /// <summary>出门：后柜台上还有东西（原版出门前会提醒）。</summary>
+        private static string GoOutsideWarning()
+        {
+            try { return EmporiumEntry.Instance != null && EmporiumEntry.Instance.backInvinvElement.childItems.Count > 0 ? L.T("vote_warn_back_items") : null; }
+            catch { return null; }
+        }
+
+        /// <summary>回店：地上的东西会丢（用这个地点自己的警告，没有就用原版通用的那句）。</summary>
+        private static string ReturnWarning()
+        {
+            try
+            {
+                if (EmporiumEntry.Instance == null || EmporiumEntry.Instance.afterhourInventory.childItems.Count == 0) return null;
+                string w = null;
+                try { w = MapUIManager.Instance?.Current?.GetLeaveWarning(); } catch { }
+                return string.IsNullOrEmpty(w) ? LocHelper.GetLocalizedMechanic("afterhour_items_lost_warning") : w;
+            }
+            catch { return null; }
+        }
+
         private static string Describe(VoteKind kind, string who, string label, string arg)
         {
             switch (kind)
             {
                 case VoteKind.CloseShop: return string.IsNullOrEmpty(label) ? L.T("vote_close_shop", who) : L.T("vote_close_shop", who) + "\n" + label;
-                case VoteKind.GoOutside: return L.T("vote_go_outside", who);
+                case VoteKind.GoOutside: return WithWarning(L.T("vote_go_outside", who), GoOutsideWarning());
                 case VoteKind.Travel: return L.T("vote_travel", who, label);
-                case VoteKind.ReturnToStore: return L.T("vote_return", who);
+                case VoteKind.ReturnToStore: return WithWarning(L.T("vote_return", who), ReturnWarning());
                 case VoteKind.OpenShop: return L.T("vote_open_shop", who);
                 case VoteKind.Sleep: return L.T("vote_sleep", who);
                 case VoteKind.EndDay:

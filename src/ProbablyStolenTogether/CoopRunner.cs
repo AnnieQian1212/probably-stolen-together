@@ -170,6 +170,7 @@ namespace ProbablyStolenTogether
             ItemSync.Update();
             StoreFlow.Update();
 #endif
+            PlayerMirror.Update();
             Votes.Update();
             DisconnectFlow.Update();
             Checksums.Update();

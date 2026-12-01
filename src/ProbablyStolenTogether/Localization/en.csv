@@ -231,3 +231,5 @@ toast_host_only,Only the host can do this for now.
 toast_request_rejected,{0} couldn't do that
 toast_cannot_now,Not right now
 toast_wait_partner_loading,Wait for {0} to finish loading
+toast_phone_busy,Line busy
+vote_warn_back_items,There are still items on the back counter

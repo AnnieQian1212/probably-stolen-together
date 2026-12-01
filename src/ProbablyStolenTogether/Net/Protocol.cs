@@ -52,6 +52,7 @@ namespace ProbablyStolenTogether.Net
                 case MsgType.PhoneLine: return new PhoneLineMsg();
                 case MsgType.WindowTab: return new WindowTabMsg();
                 case MsgType.SecRecord: return new SecRecordMsg();
+                case MsgType.Mirror: return new MirrorMsg();
                 default: return null;
             }
         }
@@ -83,6 +84,7 @@ namespace ProbablyStolenTogether.Net
         ItemData = 42,       // 主机 → 客机：一件物品的完整数据（新物品或内部状态变了）
         ItemRequest = 43,    // 客机 → 主机：缺这些物品的数据
         SecRecord = 44,      // 主机 → 客机：治安档案的内容（PlayerStore.secData）
+        Mirror = 45,         // 主机 → 客机：玩家状态的一部分（健康、天赋、声望……，见 PlayerMirror）
 
         // 操作
         Request = 50,        // 客机 → 主机：操作请求（见 RequestKind）
@@ -666,8 +668,20 @@ namespace ProbablyStolenTogether.Net
         WildState = 14,      // 网络升级：S=升级 id（空 = 只有人情值）, A=state, B=冷却, S2=人情值
         PhoneBook = 15,      // 电话联系人的状态：S="号码:状态:冷却:打过:花费:货种;..."
         GameOver = 16,       // 主机出了结局：S=结局 id（rent、arrest、reactor……）
+        NotifyText = 17,     // 主机替客机执行时游戏弹的提示：S=文字, S2=颜色
+        NotifyReputation = 18, // 声望变化提示：S=派系 id, A=变化量
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
+    }
+
+    /// <summary>玩家状态的一部分，Data 是游戏 ES3 序列化的字节（见 PlayerMirror.Part）。</summary>
+    public sealed class MirrorMsg : IMessage
+    {
+        public MsgType Type => MsgType.Mirror;
+        public byte Part;
+        public byte[] Data;
+        public void Write(NetWriter w) { w.Put(Part); w.PutBytes(Data ?? new byte[0], 0, Data?.Length ?? 0); }
+        public void Read(NetReader r) { Part = r.GetByte(); Data = r.GetBytes(); }
     }
 
     public sealed class EventMsg : IMessage
@@ -870,6 +884,7 @@ namespace ProbablyStolenTogether.Net
     {
         EndOfDayOpen = 1, EndOfDayClose = 2, ReadyState = 3, NightStarted = 4,
         BackpackChoose = 10, BackpackChosen = 11, MapOpen = 12, MapClose = 13, Traveled = 14, Returned = 15,
+        BackpackCancel = 16,   // 主机没选背包就关了选背包窗口：客机也关上
     }
 
     public sealed class DayFlowMsg : IMessage

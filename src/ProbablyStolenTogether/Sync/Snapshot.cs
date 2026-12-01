@@ -206,6 +206,7 @@ namespace ProbablyStolenTogether.Sync
             _autoResends = 0;
             ItemSync.OnRemoteWorldReady();
             StoreFlow.OnRemoteWorldReady();
+            PlayerMirror.OnRemoteWorldReady();
             WindowSync.OnRemoteWorldReady();
         }
 

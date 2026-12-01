@@ -575,6 +575,12 @@ namespace ProbablyStolenTogether.Sync
         private static void Postfix(GameItem choiceItem, ref Action __result) => __result = StoreFlow.ClientBackpackChoiceAction(choiceItem, __result);
     }
 
+    [HarmonyPatch(typeof(EmporiumEntry), nameof(EmporiumEntry.HideResponseWindow))]
+    internal static class Out_ResponseHidden
+    {
+        private static void Postfix() { if (CoopSession.IsHost && !CoopWorld.Applying) StoreFlow.HostResponseWindowHidden(); }
+    }
+
     [HarmonyPatch(typeof(MapUIManager), nameof(MapUIManager.Travel))]
     internal static class Out_Travel
     {

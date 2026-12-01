@@ -281,6 +281,10 @@ namespace ProbablyStolenTogether.Sync
                     Debugging.Checksums.OnRemoteMismatch(); break;
                 case EventKind.GameOver:
                     GameOverSync.ClientShow(m.S); break;
+                case EventKind.NotifyText:
+                    PlayerMirror.ClientNotify(m.S, m.S2); break;
+                case EventKind.NotifyReputation:
+                    PlayerMirror.ClientNotifyReputation(m.S, m.A); break;
                 case EventKind.Shooting:
                     ClientApplyShooting((ShootOp)m.A, m.B); break;
                 case EventKind.SecGuard:
@@ -1009,6 +1013,9 @@ namespace ProbablyStolenTogether.Sync
                         case DayFlowOp.BackpackChoose:
                             ClientShowBackpackChoice();
                             break;
+                        case DayFlowOp.BackpackCancel:
+                            ClientHideBackpackChoice();
+                            break;
                         case DayFlowOp.MapOpen:
                             ClientHideBackpackChoice();
                             if (!string.IsNullOrEmpty(m.S)) UI.Overlay.Toast(L.T("toast_backpack_chosen", UI.Overlay.Partner(), m.S), 3f);
@@ -1109,6 +1116,17 @@ namespace ProbablyStolenTogether.Sync
             e.selectedBackpack = bp;
             e.HideResponseWindow();
             using (CoopWorld.Apply()) MapUIManager.Instance.OpenUI();
+        }
+
+        /// <summary>
+        /// 主机的选背包窗口关上了（选了背包，或者没选直接关掉）。没选就关掉时以前客机的窗口还开着，
+        /// 之后客机随时选一个，主机就会打开地图（哪怕已经在睡觉的流程里）。现在一起关、不再接受客机的选择。
+        /// </summary>
+        internal static void HostResponseWindowHidden()
+        {
+            if (!_choosingBackpack) return;
+            _choosingBackpack = false;
+            if (CoopWorld.HostActive) CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.BackpackCancel }, Delivery.Reliable);
         }
 
         internal static void HostMapOpened()

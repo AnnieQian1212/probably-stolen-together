@@ -65,12 +65,19 @@ namespace ProbablyStolenTogether.Sync
                 HostSendOp(PhoneOp.NoAnswer);
                 return;
             }
+            // 主机正在通话：先到先得，不再把主机的电话挂掉换成客机拨的号码
+            if (IsTalking(pm))
+            {
+                CoopLog.Info($"P2 拨 {number} 时主机正在通话，占线");
+                CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_phone_busy");
+                HostSendOp(PhoneOp.NoAnswer);
+                return;
+            }
             try
             {
                 using (CoopWorld.Apply())
                 {
                     if (pm.phonePanel != null && !pm.phonePanel.activeSelf) pm.OpenUI();
-                    if (IsTalking(pm)) pm.StopCall();
                     pm.StartPhoneDialog(number);
                     if (IsTalking(pm) && pm.statusDisplay != null) pm.statusDisplay.text = LocHelper.GetLocalizedUI("ui_phone_in_call");
                 }
@@ -242,6 +249,13 @@ namespace ProbablyStolenTogether.Sync
                 if (int.TryParse(p[4], out int spent)) c.amountSpent = spent;
                 if (int.TryParse(p[5], out int stock)) c.stockType = stock;
             }
+            // 电话簿开着的话按新状态重建（以前客机拿起电话时按旧数据建好列表，之后不再刷新）
+            try
+            {
+                var book = PhoneUIManager.Instance?.phoneBookUIManager;
+                if (book != null && book.gameObject.activeSelf) using (CoopWorld.Apply()) book.OpenUI();
+            }
+            catch (Exception e) { CoopLog.Warn("刷新电话簿出错: " + e.Message); }
         }
 
         /// <summary>客机：拨通了一个存在的号码。接不接、接了说什么都由主机决定，直接请主机打。</summary>

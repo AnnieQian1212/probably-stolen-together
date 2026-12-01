@@ -231,3 +231,5 @@ toast_host_only,这个操作暂时只有主机能做
 toast_request_rejected,{0} 那边没执行
 toast_cannot_now,现在不行
 toast_wait_partner_loading,等 {0} 载入完
+toast_phone_busy,占线
+vote_warn_back_items,后柜台上还有东西
