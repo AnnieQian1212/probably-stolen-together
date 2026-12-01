@@ -30,6 +30,14 @@ namespace ProbablyStolenTogether.Sync
         private static int _rxChunks, _rxGot;
         private static bool[] _rxHave;
         private static SnapshotReason _rxReason;
+        private static float _rxLastAt;
+        private static float _lastRetryAsk = -100f;
+
+        // 主机：快照发完后等客机回报 WorldReady；太久没回报就重发（最多两次）
+        private const float ReadyTimeout = 180f;
+        private static bool _awaitingReady;
+        private static float _sentAt;
+        private static int _autoResends;
 
         /// <summary>客机：等着在游戏场景里载入的快照。</summary>
         internal static byte[] PendingStore, PendingStation;
@@ -50,6 +58,7 @@ namespace ProbablyStolenTogether.Sync
 
         private static void OnConnected()
         {
+            _autoResends = 0;
             if (CoopSession.IsHost)
             {
                 CoopWorld.RemoteWorldReady = false;
@@ -80,6 +89,7 @@ namespace ProbablyStolenTogether.Sync
         public static void SendToClient(SnapshotReason reason)
         {
             if (!CoopSession.IsHost || !CoopSession.IsConnected || !CoopWorld.InStoreScene) return;
+            CoopSession.NotifyBusy(60);
             byte[] data;
             try
             {
@@ -97,6 +107,8 @@ namespace ProbablyStolenTogether.Sync
             int id = _nextId++;
             int chunks = (data.Length + ChunkSize - 1) / ChunkSize;
             CoopWorld.RemoteWorldReady = false;
+            _awaitingReady = true;
+            _sentAt = Time.unscaledTime;
             Outgoing.Clear();
             CoopSession.Send(new SnapshotBeginMsg { SnapId = id, TotalBytes = data.Length, ChunkCount = chunks, Reason = reason, Day = StoreStation.Instance.dayCounter }, Delivery.Reliable);
             for (int i = 0; i < chunks; i++)
@@ -109,11 +121,50 @@ namespace ProbablyStolenTogether.Sync
         /// <summary>每帧最多发几片，避免一下子塞满 Steam 的发送缓冲。</summary>
         public static void Update()
         {
+            float now = Time.unscaledTime;
             for (int i = 0; i < ChunksPerFrame && Outgoing.Count > 0; i++)
             {
                 if (!CoopSession.IsConnected) { Outgoing.Clear(); return; }
                 CoopSession.Send(Outgoing.Dequeue(), Delivery.Reliable);
+                if (Outgoing.Count == 0) _sentAt = now;
             }
+
+            // 主机：发完很久客机都没回报载入完成（快照丢了、客机载入出错），重发
+            if (CoopSession.IsHost && CoopSession.IsConnected && _awaitingReady && !CoopWorld.RemoteWorldReady
+                && Outgoing.Count == 0 && now - _sentAt > ReadyTimeout && _autoResends < 2 && CoopWorld.InStoreScene)
+            {
+                _autoResends++;
+                CoopLog.Warn($"P2 {ReadyTimeout} 秒内没有回报载入完成，重发快照（第 {_autoResends} 次）");
+                SendToClient(SnapshotReason.Join);
+            }
+
+            // 客机：快照收到一半，30 秒没有新的分片：丢掉，请主机重发
+            if (CoopSession.IsClient && _rxBuffer != null && now - _rxLastAt > 30f)
+            {
+                CoopLog.Warn($"快照 #{_rxId} 收到 {_rxGot}/{_rxChunks} 片后 30 秒没有新的分片，请主机重发");
+                _rxBuffer = null;
+                _rxHave = null;
+                AskResend();
+            }
+        }
+
+        /// <summary>客机：快照没收全、解析或载入失败时，请主机重发（15 秒内最多问一次）。</summary>
+        internal static void AskResend()
+        {
+            if (!CoopSession.IsClient || !CoopSession.IsConnected) return;
+            float now = Time.unscaledTime;
+            if (now - _lastRetryAsk < 15f) return;
+            _lastRetryAsk = now;
+            CoopWorld.SendRequest(RequestKind.SnapshotRetry);
+        }
+
+        /// <summary>主机：客机请求重发快照。</summary>
+        internal static void HostResend()
+        {
+            if (!CoopSession.IsHost || !CoopSession.IsConnected || !CoopWorld.InStoreScene) return;
+            if (Outgoing.Count > 0) return;   // 正在发
+            CoopLog.Info("P2 请求重发快照");
+            SendToClient(SnapshotReason.Join);
         }
 
         private static byte[] Build()
@@ -151,6 +202,8 @@ namespace ProbablyStolenTogether.Sync
             if (!CoopSession.IsHost) return;
             CoopLog.Info($"P2 已载入快照 #{m.SnapId}，开始同步增量");
             CoopWorld.RemoteWorldReady = true;
+            _awaitingReady = false;
+            _autoResends = 0;
             ItemSync.OnRemoteWorldReady();
             StoreFlow.OnRemoteWorldReady();
             WindowSync.OnRemoteWorldReady();
@@ -167,6 +220,7 @@ namespace ProbablyStolenTogether.Sync
             _rxGot = 0;
             _rxHave = new bool[m.ChunkCount];
             _rxReason = m.Reason;
+            _rxLastAt = Time.unscaledTime;
             CoopWorld.WorldLoaded = false;
             CoopLog.Info($"开始接收快照 #{m.SnapId}（{m.Reason}，第 {m.Day} 天，{m.TotalBytes / 1024} KB，{m.ChunkCount} 片）");
             UI.Overlay.Toast(m.Reason == SnapshotReason.NewDay ? L.T("toast_new_day_sync") : L.T("toast_receiving_world", UI.Overlay.Who(1)), 4f);
@@ -179,6 +233,7 @@ namespace ProbablyStolenTogether.Sync
             if (m.Index < 0 || m.Index >= _rxChunks || _rxHave[m.Index]) return;
             Buffer.BlockCopy(m.Data, 0, _rxBuffer, m.Index * ChunkSize, m.Count);
             _rxHave[m.Index] = true;
+            _rxLastAt = Time.unscaledTime;
             _rxGot++;
             if (_rxGot == _rxChunks) Complete();
         }
@@ -197,6 +252,7 @@ namespace ProbablyStolenTogether.Sync
             {
                 CoopLog.Error("快照解析失败: " + e);
                 UI.Overlay.Toast(L.T("toast_world_failed", UI.Overlay.Who(1)), 5f);
+                AskResend();
                 return;
             }
             finally
@@ -205,6 +261,8 @@ namespace ProbablyStolenTogether.Sync
                 _rxHave = null;
             }
             CoopLog.Info($"快照 #{PendingId} 接收完成，进入店铺场景");
+            // 载入场景加读快照可能让主线程卡几十秒，先告诉主机别按超时断开
+            CoopSession.NotifyBusy(180);
             UI.CoopPanel.Close();
             NewGameData.Instance.saveSlot = CoopWorld.ClientSlotSentinel;
             NewGameData.Instance.saveFile = null;
@@ -228,7 +286,9 @@ namespace ProbablyStolenTogether.Sync
             var sw = System.Diagnostics.Stopwatch.StartNew();
             byte[] ps = PendingStore, st = PendingStation;
             int id = PendingId;
+            CoopWorld.LoadedHostWorld = true;
             using (CoopWorld.Apply())
+            try
             {
                 store.saveSlotId = CoopWorld.ClientSlotSentinel;
                 FireModHook("FireOnGameLoadedInit");
@@ -290,6 +350,11 @@ namespace ProbablyStolenTogether.Sync
                 PermitHelper.ReapplyPermits();
                 Shotgun.ReturnIfLostWithPermit();
                 FireModHook("FireOnGameLoadedLate");
+            }
+            finally
+            {
+                // 反序列化会把槽号改成主机的；中途出错时也要改回假槽号，保证这个世界永远不会写进客机自己的存档
+                store.saveSlotId = CoopWorld.ClientSlotSentinel;
             }
             PendingStore = PendingStation = null;
             CoopLog.Info($"已从快照 #{id} 载入主机的店（{sw.ElapsedMilliseconds} ms）");
@@ -369,6 +434,7 @@ namespace ProbablyStolenTogether.Sync
                 CoopLog.Error("从快照载入失败: " + e);
                 Snapshot.PendingStore = Snapshot.PendingStation = null;
                 UI.Overlay.Toast(L.T("toast_world_failed", UI.Overlay.Who(1)), 5f);
+                Snapshot.AskResend();
             }
             return false;
         }

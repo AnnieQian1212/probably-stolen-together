@@ -135,6 +135,30 @@ namespace ProbablyStolenTogether.Sync
             CoopSession.Send(s, Delivery.Reliable);
         }
 
+        /// <summary>客机刚载入快照：第一条店铺状态里主机如果在外面，客机照着走到同一个地点。</summary>
+        private static bool _joinOutsideCheck;
+
+        /// <summary>
+        /// 主机在外面时客机加入或重连：快照只还原店里，以前客机停在店里，还能点店门发起出门投票，
+        /// 主机同意后会在地点里又打开地图。现在照着主机走到同一个地点（和平时客机跟着出发一样，到达那段算应用主机状态）。
+        /// </summary>
+        private static void ClientFollowOutsideOnJoin(StoreStateMsg m)
+        {
+            if (!_joinOutsideCheck) return;
+            _joinOutsideCheck = false;
+            var map = MapUIManager.Instance;
+            if (!m.Outside || map == null || map.IsOutside || map.IsInTransit || string.IsNullOrEmpty(m.LocationId)) return;
+            var loc = AfterhourLocation.Get(m.LocationId);
+            if (loc == null) { CoopLog.Warn("主机所在的地点在客机上找不到: " + m.LocationId); return; }
+            CoopLog.Info("主机在外面（" + m.LocationId + "），客机跟过去");
+            try
+            {
+                ClientMirrorTravelStarting();
+                using (CoopWorld.Apply()) map.Travel(loc);
+            }
+            catch (Exception e) { CoopLog.Warn("客机跟着主机去外面出错: " + e.Message); }
+        }
+
         private static void ClientApplyState(StoreStateMsg m)
         {
             if (!CoopWorld.ClientActive) return;
@@ -160,12 +184,15 @@ namespace ProbablyStolenTogether.Sync
                 }
             }
             catch (Exception e) { CoopLog.Warn("应用店铺状态出错: " + e.Message); }
+            ClientFollowOutsideOnJoin(m);
         }
 
         // ═════════════ 2. 主机：分发客机请求 ═════════════
 
         private static void HostDispatch(RequestMsg req)
         {
+            // 重发快照的请求在客机还没载入完时就会来，不受 HostActive 限制
+            if (req.Kind == RequestKind.SnapshotRetry) { Snapshot.HostResend(); return; }
             if (!CoopWorld.HostActive && req.Kind != RequestKind.ReleaseItem) return;
             try
             {
@@ -240,6 +267,8 @@ namespace ProbablyStolenTogether.Sync
                     UI.Overlay.Toast(L.T(string.IsNullOrEmpty(m.S) ? "toast_request_rejected" : m.S, other), 2.5f); break;
                 case EventKind.ChecksumMismatch:
                     Debugging.Checksums.OnRemoteMismatch(); break;
+                case EventKind.GameOver:
+                    GameOverSync.ClientShow(m.S); break;
                 case EventKind.Shooting:
                     ClientApplyShooting((ShootOp)m.A, m.B); break;
                 case EventKind.SecGuard:
@@ -863,6 +892,8 @@ namespace ProbablyStolenTogether.Sync
             _readyP1 = _readyP2 = false;
             _nightPending = CoopSession.IsConnected;
             if (CoopSession.IsConnected) CoopSession.Send(new DayFlowMsg { Op = DayFlowOp.NightStarted }, Delivery.Reliable);
+            // 夜间结算加存档加生成快照，存档大时主线程会卡几十秒：先告诉客机别按超时断开
+            CoopSession.NotifyBusy(180);
             using (CoopWorld.Apply()) ui.OnEndDayButtonClick();
         }
 
@@ -909,6 +940,9 @@ namespace ProbablyStolenTogether.Sync
         }
 
         /// <summary>主机：夜间结算后的自动存档完成 → 把新的一天整店发给客机。</summary>
+        /// <summary>主机：出了结局（不会再存档、换日），清掉"等着把新的一天发给客机"。</summary>
+        internal static void ClearNightPending() => _nightPending = false;
+
         internal static void OnHostSaved()
         {
             if (!_nightPending) return;
@@ -994,6 +1028,13 @@ namespace ProbablyStolenTogether.Sync
 
         internal static void HostProposeGoOutside(int player)
         {
+            // 已经在外面（或者正在路上）时不能再"出门"：以前客机中途加入后停在店里，点店门会让在地点里的主机又打开地图
+            var map = MapUIManager.Instance;
+            if (map != null && (map.IsOutside || map.IsInTransit))
+            {
+                if (player == 2) CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_cannot_now");
+                return;
+            }
             // 发起的人已经看过"后仓还有东西"的确认框了，投票通过后直接弹出选背包
             Votes.HostPropose(VoteKind.GoOutside, player, "", "", () => StoreResponse.ShowAfterhourResponse());
         }
@@ -1103,6 +1144,14 @@ namespace ProbablyStolenTogether.Sync
         {
             var loc = AfterhourLocation.Get(locationId);
             if (loc == null) return;
+            // 主机这边去不了的地点（没发现、被事件关了）不发起投票：以前客机能投票去主机地图上没有的地点，主机也照样出发
+            bool canGo;
+            try { canGo = loc.IsDiscovered() && loc.IsAvailable(); } catch { canGo = false; }
+            if (!canGo)
+            {
+                if (player == 2) CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_cannot_now");
+                return;
+            }
             string title;
             try { title = loc.GetTitle(); } catch { title = locationId; }
             Votes.HostPropose(VoteKind.Travel, player, locationId, title, () => MapUIManager.Instance?.Travel(loc));

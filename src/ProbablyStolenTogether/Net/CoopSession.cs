@@ -342,6 +342,16 @@ namespace ProbablyStolenTogether.Net
         // ───────────── 发送 ─────────────
 
         /// <summary>发给对方（主机发给客机，客机发给主机）。</summary>
+        /// <summary>
+        /// 接下来主线程会卡住一阵（载入大存档、夜间结算、生成快照）：先告诉对方，免得对方 30 秒收不到包就按掉线处理。
+        /// </summary>
+        public static void NotifyBusy(int seconds)
+        {
+            if (!IsConnected || Transport == null) return;
+            try { Transport.SendBusy(Remote.PeerId, seconds); }
+            catch (Exception e) { CoopLog.Warn("发送忙碌通知失败: " + e.Message); }
+        }
+
         public static void Send(IMessage msg, Delivery delivery)
         {
             if (Transport == null || Remote == null) return;
@@ -468,6 +478,17 @@ namespace ProbablyStolenTogether.Net
             var local = LocalVersions();
             var hostMods = ModInventory.CollectLocal();
             RejectReason? reason = null;
+
+            // 同一个人掉线后马上重进：主机这边还没发现旧连接已经断了（新的握手落在旧连接上，或者 Steam ID 一样）。
+            // 以前会提示"房间已满"，要再试一次才进得来。现在先按掉线处理旧的，再接受这次握手。
+            if (Remote != null && (Remote.PeerId == peerId || (hello.SteamId != 0 && Remote.SteamId == hello.SteamId)))
+            {
+                string oldName = Remote.Name;
+                CoopLog.Warn($"P2 {oldName} 重新握手，按掉线后重连处理");
+                Remote = null;
+                State = SessionState.Hosting;
+                RemoteLeft?.Invoke("Rejoin");
+            }
 
             if (Remote != null) reason = RejectReason.RoomFull;
             else if (hello.Versions.ProtocolVersion != Protocol.Version) reason = RejectReason.ProtocolMismatch;

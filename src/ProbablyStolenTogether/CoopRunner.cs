@@ -77,6 +77,12 @@ namespace ProbablyStolenTogether
                     CoopSession.Leave("menu");
                 CoopSession.ClearStatus();
             }
+            if (scene.name == "EmporiumMenu")
+            {
+                Sync.DisconnectFlow.ResetState();
+                // 不管从哪条路回到主菜单（主机掉线、结局画面、Esc 菜单），只要刚才在主机的世界里，就照原版清掉单例
+                if (CoopWorld.IsClientWorld) CoopWorld.LeaveHostWorld();
+            }
             // 客机从主机的世界回到主菜单：把假存档槽号清掉，免得"继续游戏"去读一个不存在的存档
             if (scene.name == "EmporiumMenu" && NewGameData.Instance != null && NewGameData.Instance.saveSlot == CoopWorld.ClientSlotSentinel)
             {

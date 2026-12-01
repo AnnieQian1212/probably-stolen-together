@@ -31,5 +31,8 @@ namespace ProbablyStolenTogether.Net
 
         /// <summary>到这个 peer 的往返延迟（毫秒），未知时返回 -1。</summary>
         int GetPing(int peerId);
+
+        /// <summary>告诉对方：我接下来最多 seconds 秒可能收发不了包（主线程要卡住），别按超时断开。</summary>
+        void SendBusy(int peerId, int seconds);
     }
 }

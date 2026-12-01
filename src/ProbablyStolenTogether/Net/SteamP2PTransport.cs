@@ -27,7 +27,7 @@ namespace ProbablyStolenTogether.Net
         private const int MaxMessageBytes = 64 * 1024 * 1024;
         private const int FragmentHeader = 9; // 包类型 1 + 总长度 4 + 本片起点 4
 
-        private enum PacketKind : byte { Hello = 1, HelloAck = 2, Data = 3, Bye = 4, Fragment = 5 }
+        private enum PacketKind : byte { Hello = 1, HelloAck = 2, Data = 3, Bye = 4, Fragment = 5, Busy = 6 }
 
         private sealed class Peer
         {
@@ -37,6 +37,8 @@ namespace ProbablyStolenTogether.Net
             public float LastReceive;
             public float StartedAt;
             public float NextHello;
+            /// <summary>对方说它要忙一阵（载入场景、夜间结算），在这之前不按超时断开。</summary>
+            public float GraceUntil;
             // 正在接收的大消息
             public byte[] Frag;
             public int FragGot;
@@ -158,7 +160,7 @@ namespace ProbablyStolenTogether.Net
                         SendControl(p.SteamId, PacketKind.Hello);
                     }
                 }
-                else if (now - p.LastReceive > TimeoutSeconds)
+                else if (now - p.LastReceive > TimeoutSeconds && now > p.GraceUntil)
                 {
                     Drop(p, "Timeout", sendBye: false);
                 }
@@ -217,6 +219,13 @@ namespace ProbablyStolenTogether.Net
                 case PacketKind.Bye:
                     if (p != null) Drop(p, "RemoteConnectionClose", sendBye: false);
                     return;
+
+                case PacketKind.Busy:
+                    // [Busy, 协议版本, 秒数]：对方接下来主线程会卡住一阵（载入大存档、夜间结算），这段时间收不到包也不算掉线
+                    if (p == null || !p.Connected || length < 3) return;
+                    p.LastReceive = now;
+                    p.GraceUntil = Math.Max(p.GraceUntil, now + _rx[2]);
+                    return;
             }
         }
 
@@ -260,6 +269,20 @@ namespace ProbablyStolenTogether.Net
         // ───────────── 发送 ─────────────
 
         private readonly byte[] _ctrl = new byte[2];
+
+        private readonly byte[] _busy = new byte[3];
+
+        /// <summary>告诉对方：我接下来最多 seconds 秒可能收发不了包（主线程要卡住），别按超时断开。</summary>
+        public void SendBusy(int peerId, int seconds)
+        {
+            if (!_byId.TryGetValue(peerId, out var p) || !p.Connected) return;
+            _busy[0] = (byte)PacketKind.Busy;
+            _busy[1] = (byte)Protocol.Version;
+            _busy[2] = (byte)Math.Max(1, Math.Min(250, seconds));
+            SteamNetworking.SendP2PPacket(p.SteamId, _busy, 3, EP2PSendReliable(), Channel);
+        }
+
+        private static EP2PSend EP2PSendReliable() => EP2PSend.k_EP2PSendReliable;
 
         private void SendControl(CSteamID to, PacketKind kind)
         {

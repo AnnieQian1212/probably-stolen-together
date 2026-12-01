@@ -229,3 +229,4 @@ toast_join_from_menu,回到主菜单再加入
 toast_host_only,这个操作暂时只有主机能做
 # {0} 对方名字
 toast_request_rejected,{0} 那边没执行
+toast_cannot_now,现在不行

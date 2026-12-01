@@ -106,6 +106,7 @@ namespace ProbablyStolenTogether.Sync
         /// <summary>客机：刚载入主机的店（快照），画面是普通模式。</summary>
         internal static void OnLocalWorldLoaded()
         {
+            _joinOutsideCheck = true;
             _clientShooting = false;
             _aimSwitchPending = false;
             _aimSwitchLine = null;

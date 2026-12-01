@@ -49,11 +49,23 @@ namespace ProbablyStolenTogether.Sync
                     if (CoopWorld.IsClientWorld && !CoopSession.IsConnected)
                     {
                         CoopLog.Info("主机已断开，客机回到主菜单");
-                        CoopWorld.ResetSessionFlags();
+                        CoopWorld.LeaveHostWorld();
                         SceneManager.LoadScene("EmporiumMenu", LoadSceneMode.Single);
                     }
                 });
             }
+        }
+
+        /// <summary>
+        /// 回到主菜单时清掉"等待重连"。场景卸载时游戏只清理窗口、不调 OnClose，
+        /// 以前等待窗口开着时出了结局、直接回主菜单，HostWaiting 会一直是真，之后单人游戏的每秒物品模拟全停。
+        /// </summary>
+        public static void ResetState()
+        {
+            if (HostWaiting) CoopLog.Info("回到主菜单，清掉等待重连的状态");
+            HostWaiting = false;
+            _window = null;
+            _clientWasInWorld = false;
         }
 
         private static void StartWaiting()

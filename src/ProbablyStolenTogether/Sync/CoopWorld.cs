@@ -26,9 +26,34 @@ namespace ProbablyStolenTogether.Sync
         {
             get
             {
+                if (LoadedHostWorld) return true;
                 try { return PlayerStore.HasInstance && PlayerStore.Instance.saveSlotId == ClientSlotSentinel; }
                 catch { return false; }
             }
+        }
+
+        /// <summary>
+        /// 客机开始载入主机快照时置真，回到主菜单才清。存档守卫除了看假槽号也看它：
+        /// 载入快照中途出错时槽号可能停在主机的槽号上，只看槽号的话断开后睡觉会写进自己同号的存档。
+        /// </summary>
+        public static bool LoadedHostWorld;
+
+        /// <summary>
+        /// 客机离开主机的世界：照游戏原版"回主菜单"（EscapeUIManager）清掉单例。
+        /// PlayerStore、StoreStation 是普通单例，切场景不会销毁；以前主机退出后客机被送回主菜单时没清，
+        /// 假槽号留在旧的 PlayerStore 上，客机再开新游戏时初始存档被客机存档守卫拦下，槽号一直是假的，
+        /// 那一局不来顾客、不换日、从不存档。
+        /// </summary>
+        internal static void LeaveHostWorld()
+        {
+            try { if (PlayerStore.HasInstance) PlayerStore.Instance.Reset(); } catch (Exception e) { CoopLog.Warn("清理 PlayerStore 出错: " + e.Message); }
+            try { if (NewGameData.Instance != null) NewGameData.Instance.isLoadFromMainMenu = true; } catch { }
+            try { if (EmporiumEntry.Instance != null) EmporiumEntry.ResetData(); } catch { }
+            PlayerStore.ResetData();
+            StoreStation.ResetData();
+            LoadedHostWorld = false;
+            ResetSessionFlags();
+            CoopLog.Info("已离开主机的世界，清掉了 PlayerStore / StoreStation");
         }
 
         /// <summary>客机：快照已载入并且还连着主机。客机的拦截补丁只在这时生效。</summary>

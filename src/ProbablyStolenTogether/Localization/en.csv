@@ -229,3 +229,4 @@ toast_join_from_menu,Go back to the main menu to join.
 toast_host_only,Only the host can do this for now.
 # {0} partner name
 toast_request_rejected,{0} couldn't do that
+toast_cannot_now,Not right now

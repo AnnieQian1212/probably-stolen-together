@@ -289,6 +289,9 @@ namespace ProbablyStolenTogether.Net
 
         public int GetPing(int peerId) => -1;
 
+        // 本机直连只给自动测试用，没有按收包时间判断的超时
+        public void SendBusy(int peerId, int seconds) { }
+
         public void Shutdown()
         {
             foreach (int id in _conns.Keys.ToList()) CloseConn(id, "Shutdown", notify: false);
