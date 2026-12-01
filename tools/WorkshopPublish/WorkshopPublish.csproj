@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    给创意工坊物品设标签（steamcmd 的上传配置不支持标签）。
-    用游戏自带的 Steamworks.NET 和 steam_api64.dll，通过本机已登录的 Steam 客户端调用 SetItemTags，
-    不需要密码，也不会像 steamcmd 那样把客户端挤下线。
+    一步发布到创意工坊：模组文件、封面、更新说明、可见性、标签一起提交（以前是 steamcmd 上传 + 另外加标签两步）。
+    用游戏自带的 Steamworks.NET 和 steam_api64.dll，通过本机已登录的 Steam 客户端调用 ISteamUGC，
+    不需要输账号密码，也不会像 steamcmd 那样把客户端挤下线。
     游戏的 dll 只在本机引用（路径来自 Directory.Build.props.user），编译时复制到 bin，不会进仓库。
   -->
   <PropertyGroup>

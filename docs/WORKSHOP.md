@@ -58,25 +58,26 @@ v0.1.6
 - Both players need this version to connect.
 ```
 
-## 标签
+## 更新到创意工坊（一步完成，推荐）
 
-steamcmd 的上传配置和网页都改不了标签，用 `tools\WorkshopTags` 这个小工具（通过已登录的 Steam 客户端设置，不用密码，也不会把客户端挤下线）。Steam 客户端要开着并且在线。
+用 `tools\WorkshopPublish` 这个工具：按 `workshop\probably_stolen_together.vdf` 把模组文件夹、封面、更新说明、可见性和标签（`Mod`、`Gameplay`、`Multiplayer`、`Co-op`）一次提交。
+它通过已登录的 Steam 客户端上传，不用输账号密码，也不会像 steamcmd 那样把 Steam 客户端挤下线。Steam 客户端要开着并且在线。
 
 ```
-D:\github-repo\probably-stolen-together\tools\WorkshopTags\bin\Release\net10.0\win-x64\WorkshopTags.exe
+D:\github-repo\probably-stolen-together\tools\WorkshopPublish\bin\Release\net10.0\win-x64\WorkshopPublish.exe
 ```
 
-- 不带参数：设成 `Mod`、`Gameplay`、`Multiplayer`、`Co-op`
-- 带参数：设成指定的标签，例如 `WorkshopTags.exe Mod Gameplay Multiplayer Co-op QoL`（会替换掉原来所有的标签）
+- 双击或在 cmd 里运行：先列出要上传的内容（物品、模组版本、封面、更新说明、可见性、标签），输入 `y` 回车才开始上传
+- `--tags-only`：只改标签，不上传文件
 - `--check`：只检查能不能连上 Steam，什么都不改
 
-编译（工具没编译过时）：`dotnet build tools\WorkshopTags -c Release`
+每次发新版本：打包新版本 → 改 vdf 里的 `changenote`（`publishedfileid` 不要动）→ 运行这个工具。订阅的人会自动收到更新。每次更新开发者也要审核。
 
-标签不改模组文件，游戏按文件指纹认模组，所以玩家不用重新批准。但开发者的人工审核怎么判断看不到，为了不多一次审核：**等下次发新版本时，steamcmd 上传完马上运行这个工具**，一起审。
+编译（工具没编译过时）：`dotnet build tools\WorkshopPublish -c Release`
 
 ---
 
-## 怎么上传（steamcmd）
+## 第一次创建物品（steamcmd）
 
 游戏没有上传按钮，用 Valve 的命令行工具 steamcmd 上传（模组教程 dragonpan2/probably-stolen-modding 的 "Publishing with steamcmd" 一节，标注"经开发者审阅"）。
 
@@ -97,4 +98,4 @@ C:\steamcmd\steamcmd.exe +login <账号名> +workshop_build_item "D:\github-repo
 6. 开发者要审核（他们说用网络的模组人工审核，最长 24 小时）。
 7. 自己订阅测试：游戏 `Mods` 里如果还留着本地的 `ProbablyStolenTogether`，游戏会用本地的、忽略创意工坊的。要测创意工坊版本就先把本地那份移走。测好后在物品页面把可见性改成公开。
 
-**以后更新**：打包新版本 → 把 vdf 里的 `changenote` 改成这次的更新说明（`publishedfileid` 不要动）→ 再运行一次同样的命令。订阅的人会自动收到更新。每次更新开发者也要审核。
+**以后更新**：用上面的 `WorkshopPublish`（一步完成）。steamcmd 只在创建新物品时需要；用 steamcmd 上传会把 Steam 客户端挤下线，上传完要重开 Steam。
