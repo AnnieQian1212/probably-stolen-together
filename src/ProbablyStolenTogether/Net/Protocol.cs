@@ -53,6 +53,7 @@ namespace ProbablyStolenTogether.Net
                 case MsgType.WindowTab: return new WindowTabMsg();
                 case MsgType.SecRecord: return new SecRecordMsg();
                 case MsgType.Mirror: return new MirrorMsg();
+                case MsgType.CustomerState: return new CustomerStateMsg();
                 default: return null;
             }
         }
@@ -97,6 +98,7 @@ namespace ProbablyStolenTogether.Net
         DialogueLine = 61,   // 主机 → 客机：一句对话和它的选项
         DialogueControl = 62,// 主机 → 客机：推进对话（打完字、显示选项、结束）
         PhoneLine = 63,      // 主机 → 客机：电话里的一句对话和它的选项
+        CustomerState = 64,  // 主机 → 客机：当前顾客交易中会变的字段（见 CustomerState）
 
         // 投票和一天的流程
         Vote = 70,           // 双向：发起投票
@@ -629,6 +631,7 @@ namespace ProbablyStolenTogether.Net
         Dismiss = 64,        // 客机点"送走顾客"：A=1 送走后叫下一位
         AppraisalAllow = 65, // 鉴定证书窗口勾选/取消一种鉴定物品：S=类型 id, A=1 允许
         CommissaryRedeem = 66, // 配给站兑换全部：A=1 食品券 / 2 彩票
+        FillStoreRequest = 67, // 电脑上交付订单：A=订单在 PlayerStore.storeRequests 里的位置
     }
 
     public sealed class RequestMsg : IMessage
@@ -673,8 +676,45 @@ namespace ProbablyStolenTogether.Net
         NotifyText = 17,     // 主机替客机执行时游戏弹的提示：S=文字, S2=颜色
         NotifyReputation = 18, // 声望变化提示：S=派系 id, A=变化量
         ScratcherOpen = 19,  // 主机替客机激活刮刮乐、重抽完了：客机打开界面，A=物品 id
+        ConfirmBudget = 20,  // 客机那一轮卖东西超出顾客预算：客机弹"是否继续"，A=顾客序号
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
+    }
+
+    /// <summary>当前顾客交易中会变的字段（见 Sync.CustomerState）。</summary>
+    public sealed class CustomerStateMsg : IMessage
+    {
+        public MsgType Type => MsgType.CustomerState;
+        public int Seq, Intent, Budget, Flags, WholesaleDiscount, ServiceCost;
+        public List<string> BuyTags = new List<string>(), BlackTags = new List<string>();
+        public bool HasBarter, BarterFree, BarterAcceptable;
+        public string BarterText = "";
+        public int BarterSets, BarterSetIndex;
+        public bool HasGun, GunBest, GunService;
+        public int GunTier, GunBaseReward, GunServiceUid;
+        public string GunDialog = "";
+        public List<string> GunMandatory = new List<string>(), GunBonus = new List<string>();
+
+        private static void PutList(NetWriter w, List<string> l) { w.Put(l?.Count ?? 0); if (l != null) foreach (var s in l) w.Put(s ?? ""); }
+        private static List<string> GetList(NetReader r) { int n = r.GetInt(); var l = new List<string>(Math.Max(0, Math.Min(n, 1024))); for (int i = 0; i < n; i++) l.Add(r.GetString()); return l; }
+
+        public void Write(NetWriter w)
+        {
+            w.Put(Seq); w.Put(Intent); w.Put(Budget); w.Put(Flags); w.Put(WholesaleDiscount); w.Put(ServiceCost);
+            PutList(w, BuyTags); PutList(w, BlackTags);
+            w.Put(HasBarter); w.Put(BarterFree); w.Put(BarterAcceptable); w.Put(BarterText ?? ""); w.Put(BarterSets); w.Put(BarterSetIndex);
+            w.Put(HasGun); w.Put(GunBest); w.Put(GunService); w.Put(GunTier); w.Put(GunBaseReward); w.Put(GunServiceUid); w.Put(GunDialog ?? "");
+            PutList(w, GunMandatory); PutList(w, GunBonus);
+        }
+
+        public void Read(NetReader r)
+        {
+            Seq = r.GetInt(); Intent = r.GetInt(); Budget = r.GetInt(); Flags = r.GetInt(); WholesaleDiscount = r.GetInt(); ServiceCost = r.GetInt();
+            BuyTags = GetList(r); BlackTags = GetList(r);
+            HasBarter = r.GetBool(); BarterFree = r.GetBool(); BarterAcceptable = r.GetBool(); BarterText = r.GetString(); BarterSets = r.GetInt(); BarterSetIndex = r.GetInt();
+            HasGun = r.GetBool(); GunBest = r.GetBool(); GunService = r.GetBool(); GunTier = r.GetInt(); GunBaseReward = r.GetInt(); GunServiceUid = r.GetInt(); GunDialog = r.GetString();
+            GunMandatory = GetList(r); GunBonus = GetList(r);
+        }
     }
 
     /// <summary>玩家状态的一部分，Data 是游戏 ES3 序列化的字节（见 PlayerMirror.Part）。</summary>

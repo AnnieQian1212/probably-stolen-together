@@ -294,10 +294,16 @@ namespace ProbablyStolenTogether.Sync
             // 在平板列表里点一行（选中物品）不算开始议价：拖东西时松手在列表上也会点到一行，
             // 以前这样就把这一轮归给了拖东西的人（用户 2026-11-23："客机拖了东西，就必须客机议价，这很奇怪"）
             bool claims = StoreFlow.ClaimsNegotiation(button);
+            // 平板上选中哪一行是每个人自己的（以前客机点一行改的是主机的选中，客机自己反而没选中）
+            if (button == StoreFlow.NegotiationButton.Row) return LastAllowed = true;
             if (Gate.Client())
             {
                 if (claims && !StoreFlow.CheckNegotiationOwner(2)) return false;
+                if (button == StoreFlow.NegotiationButton.BuyAll) arg = StoreFlow.ClientSelectedItemId();
                 CoopWorld.SendRequest(RequestKind.Negotiation, a: (int)button, b: arg);
+                // "否"只是关掉确认框：本机照做，并告诉主机不用等了。"是"：本机关掉确认框，由主机卖
+                if (button == StoreFlow.NegotiationButton.ConfirmNo) return true;
+                if (button == StoreFlow.NegotiationButton.ConfirmYes) CustomerState.ClientHideConfirm();
                 return false;
             }
             if (Gate.Host()) return LastAllowed = !claims || StoreFlow.CheckNegotiationOwner(1);
@@ -306,6 +312,7 @@ namespace ProbablyStolenTogether.Sync
 
         public static void After(StoreFlow.NegotiationButton button, string extra = "")
         {
+            if (button == StoreFlow.NegotiationButton.Row) return;
             if (Gate.Host() && LastAllowed) StoreFlow.HostAnnounceClick(1, StoreFlow.ButtonLabel(button, extra));
         }
     }

@@ -20,6 +20,7 @@ namespace ProbablyStolenTogether.Sync
             CoopSession.On(MsgType.Event, m => OnEvent((EventMsg)m));
             CoopSession.On(MsgType.StoreState, m => ClientApplyState((StoreStateMsg)m));
             CoopSession.On(MsgType.Customer, m => ClientApplyCustomer((CustomerMsg)m));
+            CoopSession.On(MsgType.CustomerState, m => CustomerState.ClientApply((CustomerStateMsg)m));
             CoopSession.On(MsgType.DialogueLine, m => ClientApplyLine((DialogueLineMsg)m));
             CoopSession.On(MsgType.DialogueControl, m => ClientApplyDialogueControl((DialogueControlMsg)m));
             CoopSession.On(MsgType.DayFlow, m => ClientApplyDayFlow((DayFlowMsg)m));
@@ -39,7 +40,7 @@ namespace ProbablyStolenTogether.Sync
 
         public static void Update()
         {
-            if (CoopWorld.HostActive) HostBroadcastState();
+            if (CoopWorld.HostActive) { HostBroadcastState(); CustomerState.HostUpdate(_customerSeq); }
             if (CoopWorld.ClientActive) { ClientRefreshTablet(); ClientAimUpdate(); }
             UpdateRecordPanel();
             UpdateWildPanel();
@@ -82,6 +83,7 @@ namespace ProbablyStolenTogether.Sync
         public static void OnRemoteWorldReady()
         {
             _lastState = null;
+            CustomerState.OnRemoteWorldReady();
             _negotiationOwner = 0;
             _readyP1 = _readyP2 = false;
             HostBroadcastState();
@@ -235,6 +237,7 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.Dismiss: HostDismiss(req.A != 0); break;
                         case RequestKind.AppraisalAllow: ItemUse.HostAppraisalAllow(req.S, req.A != 0); break;
                         case RequestKind.CommissaryRedeem: ItemUse.HostCommissaryRedeem(req.A); break;
+                        case RequestKind.FillStoreRequest: PlayerMirror.HostFillRequest(req.A); break;
                         case RequestKind.Report: using (CoopWorld.Apply()) StoreSecButton.Instance?.OnClick(); break;
                         case RequestKind.Shotgun: HostShotgun(req.A != 0); break;
                         case RequestKind.ShotgunFire: HostFire(); break;
@@ -285,6 +288,8 @@ namespace ProbablyStolenTogether.Sync
                     GameOverSync.ClientShow(m.S); break;
                 case EventKind.NotifyText:
                     PlayerMirror.ClientNotify(m.S, m.S2); break;
+                case EventKind.ConfirmBudget:
+                    CustomerState.ClientShowConfirm(m.A); break;
                 case EventKind.ScratcherOpen:
                     ItemUse.ClientScratcherOpen(m.A); break;
                 case EventKind.NotifyReputation:
@@ -435,6 +440,7 @@ namespace ProbablyStolenTogether.Sync
                 {
                     if (store.currentClientInstance != null)
                         store.DismissCurrentClient(false, true, true);
+                    CustomerState.ClientCustomerSeq = m.Present ? m.Seq : -1;
                     if (!m.Present) return;
 
                     // "壳"顾客：只有显示和交易平板需要的字段，没有任何回调和对话
@@ -613,7 +619,14 @@ namespace ProbablyStolenTogether.Sync
         }
 
         /// <summary>主机：一轮议价结束（成交、谈崩、顾客离开）。</summary>
-        internal static void HostNegotiationRoundOver() => SetNegotiationOwner(0);
+        internal static void HostNegotiationRoundOver()
+        {
+            SetNegotiationOwner(0);
+            CustomerState.HostClearConfirm();
+        }
+
+        /// <summary>主机：当前顾客的消息序号（客机用它确认状态、确认框是不是这位顾客的）。</summary>
+        internal static int CurrentCustomerSeq => _customerSeq;
 
         internal static void HostAnnounceClick(int player, string label)
         {
@@ -647,21 +660,71 @@ namespace ProbablyStolenTogether.Sync
         }
 
         /// <summary>这个按钮算不算"开始这一轮议价"（之后对方就不能按交易按钮了）。只在列表里选物品不算。</summary>
-        internal static bool ClaimsNegotiation(NegotiationButton b) => b != NegotiationButton.Row;
+        internal static bool ClaimsNegotiation(NegotiationButton b) => b != NegotiationButton.Row && b != NegotiationButton.ConfirmNo;
+
+        private static readonly AccessTools.FieldRef<NegociationUIManager, GameItem> SelectedItem = AccessTools.FieldRefAccess<NegociationUIManager, GameItem>("selectedItem");
+
+        /// <summary>客机：交易平板上自己选中的那一行（每个人自己的，只在按"买"时告诉主机）。</summary>
+        internal static int ClientSelectedItemId()
+        {
+            try { var it = SelectedItem(NegociationUIManager.Instance); return it != null ? it.uniqueId : 0; }
+            catch { return 0; }
+        }
+
+        /// <summary>
+        /// 主机：客机按的按钮现在还有没有用。以前无效的点击（生意已经做完、钱不够、顾客已经不是这种交易）也先占走这一轮，
+        /// 主机自己反而按不了；批发的处理函数不查钱够不够，会把现金扣成负数；过期的翻页点击会在柜台上再刷出一组报价物品。
+        /// </summary>
+        private static bool HostButtonValid(NegotiationButton b)
+        {
+            var store = PlayerStore.Instance;
+            var c = store?.currentClientInstance?.GetClientBlueprint();
+            if (c == null || InspectionUIManager.IsConfrontLocked()) return false;
+            if (b == NegotiationButton.ConfirmNo) return true;
+            if (c.isBusinessComplete) return false;
+            switch (b)
+            {
+                case NegotiationButton.Wholesale:
+                    return c.isOfferWholesale && store.playerCash >= store.GetWholesalePrice();
+                case NegotiationButton.OfferAccept:
+                    return c.clientIntent == StoreClient.ClientIntent.BARTER || c.clientIntent == StoreClient.ClientIntent.INFORMATION_DEALER
+                        || c.clientIntent == StoreClient.ClientIntent.GUNSMITH;
+                case NegotiationButton.ConfirmYes:
+                    return CustomerState.HostHasPendingConfirm(2, _customerSeq);
+                case NegotiationButton.PrevOffer:
+                case NegotiationButton.NextOffer:
+                    return c.clientIntent == StoreClient.ClientIntent.BARTER && c.barterOffer != null && c.barterOffer.OfferSetCount() > 1 && c.isIntroduced;
+            }
+            return true;
+        }
 
         private static void HostNegotiation(RequestMsg req)
         {
             var button = (NegotiationButton)req.A;
+            if (!HostButtonValid(button)) { CoopLog.Info($"P2 的交易按钮 {button} 现在无效，忽略"); return; }
             if (ClaimsNegotiation(button) && !CheckNegotiationOwner(2)) { CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_nego_owned_short"); return; }
             var n = NegociationUIManager.Instance;
             if (n == null) return;
+            if (button == NegotiationButton.ConfirmNo) { CustomerState.HostClearConfirm(); return; }
+            if (button == NegotiationButton.ConfirmYes) CustomerState.HostClearConfirm();
             string extra = "";
             using (CoopWorld.Apply())
             {
                 switch (button)
                 {
                     case NegotiationButton.SellAll: n.OnSellAllClick(); break;
-                    case NegotiationButton.BuyAll: n.OnBuyAllClick(); break;
+                    case NegotiationButton.BuyAll:
+                        {
+                            // 限购一件的顾客：买的是客机自己选中的那件（以前用的是主机的选中）
+                            GameItem pick = req.B != 0 ? CoopWorld.FindItem(req.B) : null;
+                            var back = EmporiumEntry.Instance?.backInvinvElement?.childItems;
+                            if (pick != null && (back == null || !back.Contains(pick) || GeneralHelper.IsItemOwned(pick))) { CoopLog.Info("P2 选中的物品不在柜台上，不买"); break; }
+                            GameItem old = SelectedItem(n);
+                            if (pick != null) SelectedItem(n) = pick;
+                            try { n.OnBuyAllClick(); }
+                            finally { if (pick != null) SelectedItem(n) = old; }
+                            break;
+                        }
                     case NegotiationButton.Wholesale: n.OnWholesaleClick(); break;
                     case NegotiationButton.OfferAccept: n.OnOfferAcceptClick(); break;
                     case NegotiationButton.ConfirmYes: n.OnConfirmPanelYes(); break;

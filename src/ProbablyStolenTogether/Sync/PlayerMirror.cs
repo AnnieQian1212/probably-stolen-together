@@ -15,7 +15,7 @@ namespace ProbablyStolenTogether.Sync
     /// </summary>
     internal static class PlayerMirror
     {
-        internal enum Part : byte { Health = 1, Perks = 2, Reputation = 3, Wanted = 4, AppraisalBlacklist = 5, Counters = 6 }
+        internal enum Part : byte { Health = 1, Perks = 2, Reputation = 3, Wanted = 4, AppraisalBlacklist = 5, Counters = 6, StoreRequests = 7 }
 
         private const float Interval = 0.5f;
         private static float _next;
@@ -43,6 +43,7 @@ namespace ProbablyStolenTogether.Sync
             SendIfChanged(Part.Reputation, () => ES3.Serialize<List<StoreReputation>>(s.storeReputations));
             SendIfChanged(Part.Wanted, () => ES3.Serialize<Dictionary<string, int>>(s.wantedStatus));
             SendIfChanged(Part.AppraisalBlacklist, () => ES3.Serialize<List<string>>(s.appraisalBlacklist));
+            SendIfChanged(Part.StoreRequests, () => ES3.Serialize<List<StoreRequest>>(s.storeRequests));
             SendIfChanged(Part.Counters, () =>
             {
                 var w = new NetWriter();
@@ -103,6 +104,16 @@ namespace ProbablyStolenTogether.Sync
                         case Part.AppraisalBlacklist:
                             s.appraisalBlacklist = ES3.Deserialize<List<string>>(m.Data) ?? new List<string>();
                             break;
+                        case Part.StoreRequests:
+                            s.storeRequests = ES3.Deserialize<List<StoreRequest>>(m.Data) ?? new List<StoreRequest>();
+                            // 电脑开着的话按新的订单列表刷新
+                            try
+                            {
+                                var pc = PCUIManager.Instance;
+                                if (pc != null) { pc.OnChange(); pc.storePC?.RefreshState(); }
+                            }
+                            catch { }
+                            break;
                         case Part.Counters:
                             var r = new NetReader(m.Data, 0, m.Data.Length);
                             s.scavengingAttempts = r.GetInt();
@@ -126,11 +137,44 @@ namespace ProbablyStolenTogether.Sync
             catch (Exception e) { CoopLog.Warn("显示主机的提示出错: " + e.Message); }
         }
 
+        /// <summary>主机：替客机交付电脑上的第 index 个订单。</summary>
+        internal static void HostFillRequest(int index)
+        {
+            var list = PlayerStore.Instance?.storeRequests;
+            if (list == null || index < 0 || index >= list.Count) return;
+            var r = list[index];
+            if (r == null || !r.CanFillRequest()) { CoopWorld.SendEvent(EventKind.RequestRejected, s: "toast_cannot_now"); return; }
+            using (CoopWorld.Apply())
+            {
+                r.FillRequest();
+                try { PCUIManager.Instance?.OnChange(); PCUIManager.Instance?.storePC?.RefreshState(); } catch { }
+            }
+            ItemSync.SweepSoon();
+        }
+
         internal static void ClientNotifyReputation(string factionId, int value)
         {
             if (!CoopWorld.ClientActive || string.IsNullOrEmpty(factionId)) return;
             try { using (CoopWorld.Apply()) ReputationUIManager.Instance?.NotifyReputation(factionId, value); }
             catch (Exception e) { CoopLog.Warn("显示声望提示出错: " + e.Message); }
+        }
+    }
+
+    /// <summary>
+    /// 电脑上的订单：客机点"交付"以前在本地执行（扣物品、加钱、加声望，订单消失），主机那单还在，过一会儿客机又被改回去。
+    /// 现在按订单在列表里的位置请主机交付，订单列表由 PlayerMirror 同步回来。
+    /// </summary>
+    [HarmonyPatch(typeof(StoreRequestElement), nameof(StoreRequestElement.OnClick))]
+    internal static class Mirror_FillRequest
+    {
+        private static bool Prefix(StoreRequestElement __instance)
+        {
+            if (!ItemSync.ClientInterceptsMoves || __instance.storeRequest == null) return true;
+            int index = PlayerStore.Instance?.storeRequests?.IndexOf(__instance.storeRequest) ?? -1;
+            if (index < 0) return false;
+            CoopWorld.SendRequest(RequestKind.FillStoreRequest, a: index);
+            try { if (__instance.acceptButton != null) __instance.acceptButton.interactable = false; } catch { }
+            return false;
         }
     }
 
