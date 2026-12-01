@@ -15,6 +15,21 @@ namespace ProbablyStolenTogether.Sync
         public static bool Client() => CoopWorld.ClientActive && !CoopWorld.Applying;
         public static bool Host() => CoopWorld.HostActive && !CoopWorld.Applying;
         public static bool HostBroadcast() => CoopWorld.HostActive;
+
+        /// <summary>主机：客机连着但还在载入快照（换日、中途加入）。</summary>
+        public static bool HostWaitingForPartner() =>
+            CoopSession.IsHost && CoopSession.IsConnected && !CoopWorld.RemoteWorldReady && CoopWorld.InStoreScene && !CoopWorld.Applying;
+
+        /// <summary>
+        /// 要两人同意的操作（开关店、出门、旅行、回店、睡觉、结束一天）在客机载入期间先拦下：
+        /// 以前这时 Gate.Host() 为假，主机点卷帘门直接开店、不弹投票。
+        /// </summary>
+        public static bool BlockWhilePartnerLoads()
+        {
+            if (!HostWaitingForPartner()) return false;
+            UI.Overlay.Toast(L.T("toast_wait_partner_loading", UI.Overlay.Partner()), 2.5f);
+            return true;
+        }
     }
 
     // ───────────── 开店、关店、按铃 ─────────────
@@ -24,6 +39,7 @@ namespace ProbablyStolenTogether.Sync
     {
         private static bool Prefix()
         {
+            if (Gate.BlockWhilePartnerLoads()) return false;
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Shutter); return false; }
             // 开店、关店都要两人同意。现在开不了也关不了时让原方法照常执行（它自己什么也不做），不发起投票
             if (Gate.Host() && StoreFlow.ShutterWouldClose())
@@ -124,7 +140,8 @@ namespace ProbablyStolenTogether.Sync
         {
             if (!CoopSession.IsHost) return;
             StoreFlow.CapturingMorningSprites = false;
-            if (Gate.HostBroadcast()) StoreFlow.HostMorningVisitor(id);
+            // 客机载入期间也记下来（人物图、随从），载入完成后补发
+            if (CoopSession.IsConnected) StoreFlow.HostMorningVisitor(id);
         }
     }
 
@@ -137,10 +154,42 @@ namespace ProbablyStolenTogether.Sync
         }
     }
 
+    // ───────────── 客机照着关店：顾客关店时说的话以主机发来的为准 ─────────────
+    // 以前客机执行 EndAndClose 时会重新随机一句（RNG），盖掉主机刚发来的那句；随到两句的版本时客机还会停在第一句
+
+    [HarmonyPatch(typeof(StoreClientDialogList), nameof(StoreClientDialogList.CreateShutterDownClose))]
+    internal static class Flow_ShutterCloseLine
+    {
+        private static bool Prefix(ref Dialogue __result)
+        {
+            if (!StoreFlow.ClientMirroringClose) return true;
+            __result = null;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.InterruptDialog))]
+    internal static class Flow_InterruptOnClose
+    {
+        private static bool Prefix() => !StoreFlow.ClientMirroringClose;
+    }
+
+    [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.HideChoiceBubble))]
+    internal static class Flow_HideChoicesOnClose
+    {
+        private static bool Prefix() => !StoreFlow.ClientMirroringClose;
+    }
+
+    // 客机点"送走顾客"：以前在这里拦下就完了，按钮没反应。现在请主机送走
     [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.TryPlayerDismissCurrentClient))]
     internal static class Flow_TryPlayerDismiss
     {
-        private static bool Prefix() => !Gate.Client();
+        private static bool Prefix(bool callNextWhenPossible)
+        {
+            if (!Gate.Client()) return true;
+            CoopWorld.SendRequest(RequestKind.Dismiss, a: callNextWhenPossible ? 1 : 0);
+            return false;
+        }
     }
 
     [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.DismissCurrentClient))]
@@ -164,19 +213,19 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.DisplayClientText))]
     internal static class Flow_DisplayClientText
     {
-        private static void Postfix(Dialogue dialogue) { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendLine(dialogue); }
+        private static void Postfix(Dialogue dialogue) { if (CoopSession.IsHost && CoopSession.IsConnected) StoreFlow.HostSendLine(dialogue); }
     }
 
     [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.DisplaySecText))]
     internal static class Flow_DisplaySecText
     {
-        private static void Postfix(Dialogue dialogue) { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendLine(dialogue); }
+        private static void Postfix(Dialogue dialogue) { if (CoopSession.IsHost && CoopSession.IsConnected) StoreFlow.HostSendLine(dialogue); }
     }
 
     [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.DisplayerPlayerText))]
     internal static class Flow_DisplayPlayerText
     {
-        private static void Postfix(Dialogue dialogue) { if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendLine(dialogue); }
+        private static void Postfix(Dialogue dialogue) { if (CoopSession.IsHost && CoopSession.IsConnected) StoreFlow.HostSendLine(dialogue); }
     }
 
     [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.OnAdvancePressed))]
@@ -227,7 +276,7 @@ namespace ProbablyStolenTogether.Sync
 
         private static void Postfix()
         {
-            if (CoopSession.IsHost && Gate.HostBroadcast()) StoreFlow.HostSendDialogueOp(DialogueOp.End);
+            if (CoopSession.IsHost && CoopSession.IsConnected) StoreFlow.HostSendDialogueOp(DialogueOp.End);
         }
     }
 
@@ -373,6 +422,7 @@ namespace ProbablyStolenTogether.Sync
     {
         private static bool Prefix()
         {
+            if (Gate.BlockWhilePartnerLoads()) return false;
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Bedroll); return false; }
             if (Gate.Host() && CoopSession.IsConnected && StoreFlow.CanSleepNow()) { StoreFlow.HostProposeSleep(1); return false; }
             return true;
@@ -384,6 +434,7 @@ namespace ProbablyStolenTogether.Sync
     {
         private static bool Prefix()
         {
+            if (Gate.BlockWhilePartnerLoads()) return false;
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Bedroll); return false; }
             if (Gate.Host() && CoopSession.IsConnected) { StoreFlow.HostProposeSleep(1); return false; }
             return true;
@@ -408,6 +459,7 @@ namespace ProbablyStolenTogether.Sync
         // 选好服务后点"结束这一天"：发起投票，对方同意后才换日（用户 2026-11-23：选完之后也要同意界面）
         private static bool Prefix()
         {
+            if (Gate.BlockWhilePartnerLoads()) return false;
             if (Gate.Client())
             {
                 CoopWorld.SendRequest(RequestKind.EndOfDayReady, a: 1);
@@ -456,6 +508,7 @@ namespace ProbablyStolenTogether.Sync
         private static bool Prefix()
         {
             // 后仓有东西时原版会先弹确认框：让点门的人自己先看到并确认（见 Out_GoOutsideConfirm），确认后才发起出门投票
+            if (Gate.BlockWhilePartnerLoads()) return false;
             if ((Gate.Client() || Gate.Host()) && MapUIManager.Instance != null && MapUIManager.Instance.IsShowingGoOutsideConfirm()) return true;
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.StoreDoor); return false; }
             if (Gate.Host()) { StoreFlow.HostProposeGoOutside(1); return false; }
@@ -528,6 +581,7 @@ namespace ProbablyStolenTogether.Sync
         private static bool Prefix(AfterhourLocation location)
         {
             if (location == null) return true;
+            if (Gate.BlockWhilePartnerLoads()) return false;
             if (Gate.Client()) { CoopWorld.SendRequest(RequestKind.Travel, s: location.Id); return false; }
             if (Gate.Host()) { StoreFlow.HostProposeTravel(1, location.Id); return false; }
             return true;
@@ -548,6 +602,7 @@ namespace ProbablyStolenTogether.Sync
     {
         private static bool Prefix(MapUIManager __instance)
         {
+            if (Gate.BlockWhilePartnerLoads()) return false;
             if (!Gate.Client() && !Gate.Host()) return true;
             // 地上还有东西时原版会弹"东西会留在地上，确定离开吗"：让点回店的人自己先看到并确认，确认后才发起回店投票。
             // 以前确认框弹在执行回店的主机那边，客机发起时主机没注意就一直卡在外面

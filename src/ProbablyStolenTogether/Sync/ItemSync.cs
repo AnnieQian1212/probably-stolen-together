@@ -264,6 +264,9 @@ namespace ProbablyStolenTogether.Sync
                         h = Fnv(h, t.valueInt);
                         h = Fnv(h, t.valueLong.GetHashCode());
                         h = Fnv(h, t.valueFloat.GetHashCode());
+                        // 温度（加热板、冰箱、放凉中的容器）只写在 double 里，以前没算进来，客机的温度一直不动。
+                        // 按 0.5 取整，免得每秒都因为很小的变化重发
+                        h = Fnv(h, ((long)Math.Round(t.valueDouble * 2)).GetHashCode());
                         h = Fnv(h, t.valueBool ? 1 : 0);
                         h = Fnv(h, t.GetString());
                     }
@@ -283,6 +286,8 @@ namespace ProbablyStolenTogether.Sync
                         h = Fnv(h, f.isExposing ? 1 : 0);
                         h = Fnv(h, f.isDisabled ? 1 : 0);
                         h = Fnv(h, f.customIntValue1);
+                        // 标签机"重复上次标签"只改假成色
+                        h = Fnv(h, f.fakeCondition?.identifier ?? "");
                     }
                 }
             }

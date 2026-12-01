@@ -26,6 +26,10 @@ namespace ProbablyStolenTogether.Sync
             if (s.isShootingUnlocked) f |= StoreFlags.ShotgunUnlocked;
             if (PosterPulled()) f |= StoreFlags.PosterPulled;
             if (s.dealMakerActivatedThisCustomer) f |= StoreFlags.DealMakerUsed;
+            if (s.isContrabandIntroduced) f |= StoreFlags.ContrabandIntro;
+            if (s.isStampIntroduced) f |= StoreFlags.StampIntro;
+            if (s.isAfterhoursIntroduced) f |= StoreFlags.AfterhoursIntro;
+            if (s.storeClientData != null && s.storeClientData.isJacksonIntroduced) f |= StoreFlags.JacksonIntro;
             if (ui != null)
             {
                 if (ui.isShot) f |= StoreFlags.Shot;
@@ -45,6 +49,10 @@ namespace ProbablyStolenTogether.Sync
             var s = PlayerStore.Instance;
             var ui = StoreUIManager.Instance;
             s.isClientBeingArrested = (f & StoreFlags.Arrested) != 0;
+            s.isContrabandIntroduced = (f & StoreFlags.ContrabandIntro) != 0;
+            s.isStampIntroduced = (f & StoreFlags.StampIntro) != 0;
+            s.isAfterhoursIntroduced = (f & StoreFlags.AfterhoursIntro) != 0;
+            if (s.storeClientData != null) s.storeClientData.isJacksonIntroduced = (f & StoreFlags.JacksonIntro) != 0;
             s.isHandlingShootout = (f & StoreFlags.Shootout) != 0;
             bool unlocked = (f & StoreFlags.ShotgunUnlocked) != 0;
             if (s.isShootingUnlocked != unlocked)

@@ -295,7 +295,14 @@ namespace ProbablyStolenTogether.Sync
         {
             if (ForwardingTags) return true;
             if (string.IsNullOrEmpty(tag)) return false;
-            return tag.StartsWith("HOPPER_") || tag.StartsWith("STORAGE_COORDINATOR_") || tag == "STORAGE_TAB_NAMES_STRING";
+            if (tag.StartsWith("HOPPER_") || tag.StartsWith("STORAGE_COORDINATOR_") || tag == "STORAGE_TAB_NAMES_STRING") return true;
+            // 客机本机改、以前没转给主机、过一会儿又被主机改回去的小标签：
+            // 固定物品、黑灯切换目标、书翻到第几页、Lou 的玩具箱"打开过"
+            switch (tag)
+            {
+                case "PINNED_TAG": case "LAMP_TARGET_TAG": case "CURRENT_BOOK_PAGE": case "OPENED_TAG": return true;
+            }
+            return false;
         }
 
         internal static void ClientTagChanged(GameItem item, string tag)
@@ -332,6 +339,13 @@ namespace ProbablyStolenTogether.Sync
                 s.SetString(string.Join("\u0001", v, 6, v.Length - 6));
                 if (v[0] == "1") s.Enable(); else s.Disable();
             });
+            // 改标签的同时游戏还换了图的：主机这边也换（以前只改了标签，图没换，主机发回状态时又把客机的图改回旧的）
+            try
+            {
+                if (tag == "HOPPER_COLOR_INT" && int.TryParse(v[1], out int color)) HopperHelper.SetColor(item, color);
+                else if (tag == "LAMP_TARGET_TAG") BlackLampHelper.RefreshLampSprite(item);
+            }
+            catch (Exception e) { CoopLog.Warn($"按标签 {tag} 刷新物品图片出错: {e.Message}"); }
         }
 
         internal static void HostHandle(RequestMsg req)
@@ -444,6 +458,7 @@ namespace ProbablyStolenTogether.Sync
 
         internal static void ClientUiTick()
         {
+            if (CoopWorld.ClientActive) ReplaySkippedRefreshes();
             if (!CoopWorld.ClientActive || Time.unscaledTime < _nextUiTick) return;
             _nextUiTick = Time.unscaledTime + 1f;
             if (Time.unscaledTime >= _nextUiScan)
@@ -523,6 +538,24 @@ namespace ProbablyStolenTogether.Sync
         /// </summary>
         // 客机刚在这台机器上做了操作：2 秒内不按主机的旧状态刷新控件（拖滑块时会来回跳）
         private static readonly Dictionary<int, float> LocalOpUntil = new Dictionary<int, float>();
+        // 保护期内收到了主机的新状态、跳过了刷新的机器：保护期结束后补一次
+        private static readonly Dictionary<int, float> ReplayAfter = new Dictionary<int, float>();
+        private static readonly List<int> ReplayDue = new List<int>();
+
+        private static void ReplaySkippedRefreshes()
+        {
+            if (ReplayAfter.Count == 0) return;
+            float now = Time.unscaledTime;
+            ReplayDue.Clear();
+            foreach (var kv in ReplayAfter) if (now >= kv.Value) ReplayDue.Add(kv.Key);
+            foreach (int id in ReplayDue)
+            {
+                ReplayAfter.Remove(id);
+                if (LocalOpUntil.TryGetValue(id, out float until) && now < until) { ReplayAfter[id] = until; continue; }
+                var item = CoopWorld.FindItem(id);
+                if (item != null) AfterStateApplied(item);
+            }
+        }
 
         internal static void AfterStateApplied(GameItem item)
         {
@@ -538,6 +571,9 @@ namespace ProbablyStolenTogether.Sync
                 {
                     bool busy = LocalOpUntil.TryGetValue(item.uniqueId, out float until) && Time.unscaledTime < until;
                     if (root is MachineryPanelRow && item.onLoaded != null && !busy) item.onLoaded(item);
+                    // 客机刚操作过（拖滑块）时跳过了这次刷新：主机的结果往往就在这 2 秒里回来，之后再没有东西触发刷新，
+                    // 滑块旁边的数字（饲料机目标 %、自动屠宰机的体重/年龄/保留数）就停在旧值。记下来，保护期过了补一次
+                    if (root is MachineryPanelRow && item.onLoaded != null && busy) ReplayAfter[item.uniqueId] = until;
                     // 自动售货机、饮水机：现金数只在打开窗口时显示一次
                     if ((item.identifier == "vending_machine" || item.identifier == "vending_fountain") && window.IsVisible()) window.openCallback?.Invoke();
                     // 储物舱：标签名
@@ -647,6 +683,39 @@ namespace ProbablyStolenTogether.Sync
     internal static class Machine_TagChanged
     {
         private static void Postfix(GameItem __instance, string tagName) => MachineSync.ClientTagChanged(__instance, tagName);
+    }
+
+    // EnableTag / DisableTag 不经过 ModifyTag（储物舱标签名全部清空、饲料机清空时的朊病毒标记走的是 DisableTag），一起转
+    [HarmonyPatch(typeof(GameItem), nameof(GameItem.EnableTag))]
+    internal static class Machine_TagEnabled
+    {
+        private static void Postfix(GameItem __instance, string tagName, bool __result) { if (__result) MachineSync.ClientTagChanged(__instance, tagName); }
+    }
+
+    [HarmonyPatch(typeof(GameItem), nameof(GameItem.DisableTag))]
+    internal static class Machine_TagDisabled
+    {
+        private static void Postfix(GameItem __instance, string tagName, bool __result) { if (__result) MachineSync.ClientTagChanged(__instance, tagName); }
+    }
+
+    // 客机应用主机的移动时会触发机器自己的"放进来"钩子：饲料机开着自动搅拌时会在客机本地宰杀（带随机）、销毁物品；
+    // 料斗设了"放入/移动时转移"时会在下一帧又往主机发一遍移动请求。这些都只该在主机上发生
+    [HarmonyPatch(typeof(MachineFeedDispenser), "OnItemInserted")]
+    internal static class Machine_FeedInserted
+    {
+        private static bool Prefix() => !CoopWorld.ClientActive;
+    }
+
+    [HarmonyPatch(typeof(HopperHelper), "Watch")]
+    internal static class Machine_HopperWatch
+    {
+        private static bool Prefix() => !CoopWorld.ClientActive;
+    }
+
+    [HarmonyPatch(typeof(HopperHelper), "Schedule")]
+    internal static class Machine_HopperSchedule
+    {
+        private static bool Prefix() => !CoopWorld.ClientActive;
     }
 
     // 饲料机"清空"、自动屠宰机"粘贴设置"：本机执行（马上看到），执行期间改的标签全部转给主机

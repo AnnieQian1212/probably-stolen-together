@@ -426,6 +426,11 @@ namespace ProbablyStolenTogether.Net
         ShotgunUnlocked = 64,  // PlayerStore.isShootingUnlocked
         PosterPulled = 128,    // 营养果海报掀开了（后面的暗格露出来）
         DealMakerUsed = 256,   // 这一位顾客已经用过交易增幅器（PlayerStore.dealMakerActivatedThisCustomer）
+        // 当天解锁的内容（以前客机要到第二天的快照才有：当晚地图上没有配给站/博士，导师介绍完外出后客机点店门没反应）
+        ContrabandIntro = 512, // PlayerStore.isContrabandIntroduced（第 9 天）
+        StampIntro = 1024,     // PlayerStore.isStampIntroduced（第 11 天开放配给站）
+        AfterhoursIntro = 2048,// PlayerStore.isAfterhoursIntroduced（导师介绍完外出）
+        JacksonIntro = 4096,   // storeClientData.isJacksonIntroduced（博士自我介绍完）
     }
 
     /// <summary>
@@ -619,6 +624,7 @@ namespace ProbablyStolenTogether.Net
         AutoPlace = 60,      // 多选拖放：把物品放进这个格子里任意一个能放的位置（主机自己找位置）：A=物品 id, B/C=格子, E=数量
         UseOnItem = 51,      // 把一个物品用在另一个物品上（刀杀/宰老鼠、手术工具掏鱼子、螺丝刀、焊枪等）：A=拿着的物品 id, B=目标物品 id
         SnapshotRetry = 63,  // 客机：快照没收全或载入失败，请主机重发
+        Dismiss = 64,        // 客机点"送走顾客"：A=1 送走后叫下一位
     }
 
     public sealed class RequestMsg : IMessage

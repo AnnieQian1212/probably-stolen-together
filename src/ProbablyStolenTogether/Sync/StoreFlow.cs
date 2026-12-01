@@ -86,7 +86,10 @@ namespace ProbablyStolenTogether.Sync
             _readyP1 = _readyP2 = false;
             HostBroadcastState();
             var current = PlayerStore.Instance.currentClientInstance;
-            if (current != null) SendCustomer(current, present: true);
+            bool morning = current != null && ReferenceEquals(current, _morningInst);
+            if (current != null) SendCustomer(current, present: true, immediate: morning, spriteKeys: morning ? _morningKeys : null);
+            // 主机正停在一句台词（或选项）上：补发这一句，以前中途加入、换日载入期间的那句客机看不到
+            if (current != null && _lastLine != null) HostSendLine(_lastLine, withChoices: !_lastLineChoicesHidden);
             BroadcastBargainState();
             HostSendCombatState();
         }
@@ -135,6 +138,9 @@ namespace ProbablyStolenTogether.Sync
             CoopSession.Send(s, Delivery.Reliable);
         }
 
+        /// <summary>客机正在照着主机关店（EndAndClose）。</summary>
+        internal static bool ClientMirroringClose;
+
         /// <summary>客机刚载入快照：第一条店铺状态里主机如果在外面，客机照着走到同一个地点。</summary>
         private static bool _joinOutsideCheck;
 
@@ -172,7 +178,12 @@ namespace ProbablyStolenTogether.Sync
                     if (s.storeState == PlayerStore.StoreState.MORNING && target == PlayerStore.StoreState.OPEN && StoreShutterButton.Instance != null)
                         StoreShutterButton.Instance.OpenShutter();
                     else if (s.storeState == PlayerStore.StoreState.OPEN && target == PlayerStore.StoreState.CLOSED && StoreShutterButton.Instance != null)
-                        StoreShutterButton.Instance.EndAndClose();
+                    {
+                        // 关店时顾客说的那句话由主机发来；客机照着关店时不再自己随机一句、也不打断主机发来的那句
+                        ClientMirroringClose = true;
+                        try { StoreShutterButton.Instance.EndAndClose(); }
+                        finally { ClientMirroringClose = false; }
+                    }
                     s.storeState = target;
                     StoreStation.Instance.dayCounter = m.Day;
                     s.playerCash = m.Cash;
@@ -221,6 +232,7 @@ namespace ProbablyStolenTogether.Sync
                             PhoneSync.HostHandle(req); break;
                         case RequestKind.Shutter: HostShutter(2); break;
                         case RequestKind.Bell: HostBell(); break;
+                        case RequestKind.Dismiss: HostDismiss(req.A != 0); break;
                         case RequestKind.Report: using (CoopWorld.Apply()) StoreSecButton.Instance?.OnClick(); break;
                         case RequestKind.Shotgun: HostShotgun(req.A != 0); break;
                         case RequestKind.ShotgunFire: HostFire(); break;
@@ -358,10 +370,16 @@ namespace ProbablyStolenTogether.Sync
         internal static bool CapturingMorningSprites;
         internal static readonly List<string> MorningSpriteKeys = new List<string>();
 
+        // 早上的特殊访客：人物图、随从只在走进来那一刻发。客机还在载入时记下来，载入完补发
+        private static StoreClientInstance _morningInst;
+        private static List<string> _morningKeys;
+
         internal static void HostMorningVisitor(string id)
         {
             var inst = PlayerStore.Instance?.currentClientInstance;
             if (inst == null) return;
+            _morningInst = inst;
+            _morningKeys = new List<string>(MorningSpriteKeys);
             CoopLog.Info($"早上的特殊访客 {id}，人物图 {string.Join(",", MorningSpriteKeys)}");
             SendCustomer(inst, present: true, immediate: true, spriteKeys: MorningSpriteKeys);
         }
@@ -472,13 +490,19 @@ namespace ProbablyStolenTogether.Sync
         private static int _lineId;
         private static readonly System.Reflection.MethodInfo IsAnyBubbleTypingMethod = AccessTools.Method(typeof(DialogUIManager), "IsAnyBubbleTyping");
 
-        internal static void HostSendLine(Dialogue d)
+        // 最近一句台词：客机载入期间、中途加入时补发
+        private static Dialogue _lastLine;
+        private static bool _lastLineChoicesHidden;
+
+        internal static void HostSendLine(Dialogue d, bool withChoices = true)
         {
-            if (!CoopWorld.HostActive || d == null) return;
+            if (d == null) return;
+            if (withChoices) { _lastLine = d; _lastLineChoicesHidden = false; }
+            if (!CoopWorld.HostActive) return;
             var msg = new DialogueLineMsg { LineId = ++_lineId, Title = d.title ?? "", Text = d.plainText ?? "" };
             try
             {
-                if (d.choices != null)
+                if (withChoices && d.choices != null)
                     foreach (var c in d.choices)
                     {
                         msg.Choices.Add(c.Item2?.plainText ?? "");
@@ -491,6 +515,8 @@ namespace ProbablyStolenTogether.Sync
 
         internal static void HostSendDialogueOp(DialogueOp op)
         {
+            if (op == DialogueOp.End) { _lastLine = null; _morningInst = null; }
+            else if (op == DialogueOp.HideChoices) _lastLineChoicesHidden = true;
             if (CoopWorld.HostActive) CoopSession.Send(new DialogueControlMsg { Op = op, LineId = _lineId }, Delivery.Reliable);
         }
 
@@ -1025,6 +1051,13 @@ namespace ProbablyStolenTogether.Sync
         // ═════════════ 8. 出门 ═════════════
 
         private static bool _choosingBackpack;
+
+        private static void HostDismiss(bool callNext)
+        {
+            var s = PlayerStore.Instance;
+            if (s == null || !s.IsClientPresent() || !(s.IsClientDimissable() || s.devMode) || s.lockNextBellFlag > 0) return;
+            using (CoopWorld.Apply()) s.TryPlayerDismissCurrentClient(callNext);
+        }
 
         internal static void HostProposeGoOutside(int player)
         {
