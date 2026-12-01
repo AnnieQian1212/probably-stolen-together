@@ -6,5 +6,5 @@
 	"previewfile"		"D:\\github-repo\\probably-stolen-together\\dist\\preview.png"
 	"visibility"		"0"
 	"title"		"Probably Stolen Together"
-	"changenote"		"New cover image."
+	"changenote"		"v0.2.0: client item use, tools and trades fixed; game over, joining while the host is outside and leaving to the menu handled; many sync fixes. Both players need this version."
 }
