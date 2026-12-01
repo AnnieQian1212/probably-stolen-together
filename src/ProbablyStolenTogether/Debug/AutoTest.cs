@@ -362,9 +362,10 @@ namespace ProbablyStolenTogether.Debugging
         }
 
         /// <summary>主机造一件属于自己的物品放进主背包（放不下就放后仓）。</summary>
-        private static GameItem SpawnOwned(string id)
+        private static GameItem SpawnOwned(string id) => SpawnOwnedItem(DirectoryMaster.Item(id));
+
+        private static GameItem SpawnOwnedItem(GameItem it)
         {
-            var it = DirectoryMaster.Item(id);
             if (it == null) return null;
             it.EnableTag("IS_OWNED_TAG");
             var e = EmporiumEntry.Instance;
@@ -488,7 +489,9 @@ namespace ProbablyStolenTogether.Debugging
                 string before = InvSig(main);
                 yield return ClientDo("sort");
                 yield return Wait(() => InvSig(main) != before, 8f);
-                Record("客机整理主背包：主机上整理了", InvSig(main) != before, "");
+                // 背包本来就是整理好的时候整理后不会变：这种情况只看两边是否一致
+                if (InvSig(main) != before) Record("客机整理主背包：主机上整理了", true, "");
+                else Log("主背包本来就是整理好的，整理后没有变化");
                 yield return Converge("整理后两边一致", 15f);
                 yield return ClientDo("unsort");
                 yield return Wait(() => InvSig(main) == before, 8f);
@@ -516,8 +519,9 @@ namespace ProbablyStolenTogether.Debugging
             }
 
             // 配给站"兑换全部食品券"：由主机兑
-            var s1 = SpawnOwned("food_stamp");
-            var s2 = SpawnOwned("food_stamp");
+            // 用游戏造真食品券的方法（直接从目录拿的没有真伪特征，兑换时游戏自己会出错）
+            var s1 = SpawnOwnedItem(PreBuiltItemHelper.CreateStamp());
+            var s2 = SpawnOwnedItem(PreBuiltItemHelper.CreateStamp());
             if (s1 != null && s2 != null && PlayerStore.Instance.commissaryData != null)
             {
                 int credit = PlayerStore.Instance.commissaryData.redeemedCredit;
@@ -1742,14 +1746,19 @@ namespace ProbablyStolenTogether.Debugging
                             var target = CoopWorld.FindItem(int.Parse(p[1]));
                             if (tool == null || target == null) { result = "找不到物品"; break; }
                             tool.Target(target);
-                            var el = LabelerUIManager.Instance.verticalLayoutGroup.GetComponentsInChildren<LabelerElement>(true).FirstOrDefault();
+                            // 只找显示出来、关联了特征的那几个（隐藏的模板元素没有特征）
+                            var featField = HarmonyLib.AccessTools.Field(typeof(LabelerElement), "thisFeature");
+                            var el = LabelerUIManager.Instance.verticalLayoutGroup.GetComponentsInChildren<LabelerElement>(false)
+                                .FirstOrDefault(x => featField.GetValue(x) != null);
                             if (el == null) { extra = "no-element"; break; }
-                            var feat = (ItemFeature)HarmonyLib.AccessTools.Field(typeof(LabelerElement), "thisFeature").GetValue(el);
+                            var feat = (ItemFeature)featField.GetValue(el);
                             int n = el.dropdown.options.Count;
-                            el.dropdown.SetValueWithoutNotify((el.dropdown.value + 1) % Math.Max(1, n));
-                            el.OnDropdownValueChanged();
-                            extra = target.itemFeatures.IndexOf(feat) + ":" + feat.fakeCondition?.identifier;
-                            LabelerUIManager.Instance.CloseUI();
+                            int nv = (el.dropdown.value + 1) % Math.Max(1, n);
+                            el.dropdown.SetValueWithoutNotify(nv);
+                            try { el.OnDropdownValueChanged(); }
+                            catch (Exception ex) { Log("游戏的改标签方法在客机上出错（请求已经在之前发出）：" + ex.Message); }
+                            extra = target.itemFeatures.IndexOf(feat) + ":" + ItemConditionList.conditionLookup[feat.category][nv].identifier;
+                            try { LabelerUIManager.Instance.CloseUI(); } catch { }
                             break;
                         }
                     case "rename":

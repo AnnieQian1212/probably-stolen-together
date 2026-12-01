@@ -212,7 +212,11 @@ namespace ProbablyStolenTogether.Sync
             if (ui == null) return;
             using (CoopWorld.Apply())
             {
-                if (which == 1) ui.OnRedeemAllButtonClick();
+                if (which == 1)
+                {
+                    CommissaryData.RedeemAllStampInInventory();
+                    try { ui.RefreshUI(); } catch { } // 主机那边没开着配给站界面时刷新会出错，兑换本身已经完成
+                }
                 else if (which == 2) ui.OnRedeemAllLottery();
             }
             ItemSync.SweepSoon();
@@ -390,22 +394,24 @@ namespace ProbablyStolenTogether.Sync
 
     // ───── 红标签机 ─────
 
+    // 在游戏方法之前发：游戏方法在客机上最后一步（成就检查）可能出错，放在之后的话请求就发不出去（0.2.0 自动测试发现）
     [HarmonyPatch(typeof(LabelerElement), nameof(LabelerElement.OnDropdownValueChanged))]
     internal static class Use_LabelSet
     {
         private static readonly AccessTools.FieldRef<LabelerElement, ItemFeature> Feature = AccessTools.FieldRefAccess<LabelerElement, ItemFeature>("thisFeature");
 
-        private static void Postfix(LabelerElement __instance)
+        private static void Prefix(LabelerElement __instance)
         {
-            if (!ItemUse.ClientIntercepts) return;
+            if (!ItemUse.ClientIntercepts || __instance.dropdown == null) return;
             ItemFeature f;
             try { f = Feature(__instance); } catch { return; }
-            if (f == null || f.fakeCondition == null) return;
+            if (f == null || !ItemConditionList.conditionLookup.TryGetValue(f.category ?? "", out var list) || list == null) return;
+            int value = __instance.dropdown.value;
+            if (value < 0 || value >= list.Count || list[value] == null) return;
             var item = CoopWorld.FindItem(f.parentItemUniqueId);
             int index = item?.itemFeatures?.IndexOf(f) ?? -1;
             if (index < 0) return;
-            int value = __instance.dropdown != null ? __instance.dropdown.value : -1;
-            ItemUse.Send(MachineSync.ItemActionKind.LabelSet, item, c: index, d: value, s: f.category + "\u0001" + f.fakeCondition.identifier);
+            ItemUse.Send(MachineSync.ItemActionKind.LabelSet, item, c: index, d: value, s: f.category + "\u0001" + list[value].identifier);
         }
     }
 
