@@ -15,7 +15,7 @@ namespace ProbablyStolenTogether.Sync
     /// </summary>
     internal static class PlayerMirror
     {
-        internal enum Part : byte { Health = 1, Perks = 2, Reputation = 3, Wanted = 4, AppraisalBlacklist = 5, Counters = 6, StoreRequests = 7 }
+        internal enum Part : byte { Health = 1, Perks = 2, Reputation = 3, Wanted = 4, AppraisalBlacklist = 5, Counters = 6, StoreRequests = 7, WildCosts = 8 }
 
         private const float Interval = 0.5f;
         private static float _next;
@@ -44,6 +44,17 @@ namespace ProbablyStolenTogether.Sync
             SendIfChanged(Part.Wanted, () => ES3.Serialize<Dictionary<string, int>>(s.wantedStatus));
             SendIfChanged(Part.AppraisalBlacklist, () => ES3.Serialize<List<string>>(s.appraisalBlacklist));
             SendIfChanged(Part.StoreRequests, () => ES3.Serialize<List<StoreRequest>>(s.storeRequests));
+            // 王哥的升级价格：买了某些升级会改别的升级的价格，以前客机看到的还是旧价格
+            SendIfChanged(Part.WildCosts, () =>
+            {
+                var w = new NetWriter();
+                var ups = s.networkUpgrade;
+                w.Put(ups?.Count ?? 0);
+                if (ups != null) foreach (var kv in ups) { w.Put(kv.Key ?? ""); w.Put(kv.Value != null ? kv.Value.cost : 0); }
+                var r = new byte[w.Length];
+                Buffer.BlockCopy(w.Data, 0, r, 0, w.Length);
+                return r;
+            });
             SendIfChanged(Part.Counters, () =>
             {
                 var w = new NetWriter();
@@ -114,6 +125,19 @@ namespace ProbablyStolenTogether.Sync
                             }
                             catch { }
                             break;
+                        case Part.WildCosts:
+                            {
+                                var rd = new NetReader(m.Data, 0, m.Data.Length);
+                                int n = rd.GetInt();
+                                for (int i = 0; i < n; i++)
+                                {
+                                    string id = rd.GetString();
+                                    int cost = rd.GetInt();
+                                    if (s.networkUpgrade != null && s.networkUpgrade.TryGetValue(id, out var u) && u != null) u.cost = cost;
+                                }
+                                try { if (WildNetworkUI.IsOpen) WildNetworkUI.RefreshAll(); } catch { }
+                                break;
+                            }
                         case Part.Counters:
                             var r = new NetReader(m.Data, 0, m.Data.Length);
                             s.scavengingAttempts = r.GetInt();

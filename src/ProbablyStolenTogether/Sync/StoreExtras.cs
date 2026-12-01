@@ -192,6 +192,8 @@ namespace ProbablyStolenTogether.Sync
         private static void HostWildBuy(string id)
         {
             if (string.IsNullOrEmpty(id) || WildSelected == null || WildUse == null) return;
+            // 借主机页面上的"选中项"来买，买完换回主机自己选的那个（以前会改掉主机页面上的选中）
+            object old = WildSelected.GetValue(null);
             try
             {
                 using (CoopWorld.Apply())
@@ -202,6 +204,10 @@ namespace ProbablyStolenTogether.Sync
                 CoopLog.Info($"替 P2 买网络升级 {id}");
             }
             catch (Exception e) { CoopLog.Error($"替 P2 买网络升级 {id} 出错: {e}"); }
+            finally
+            {
+                try { WildSelected.SetValue(null, old); if (WildNetworkUI.IsOpen) WildNetworkUI.RefreshAll(); } catch { }
+            }
             HostSendWild(id);
         }
 

@@ -470,7 +470,22 @@ namespace ProbablyStolenTogether.Net
             PlayerName = LocalIdentity.Name,
             SteamId = LocalIdentity.SteamId,
             Mods = ModInventory.CollectLocal(),
+            Language = LocalLanguage(),
         };
+
+        private static string LocalLanguage()
+        {
+            try { return LocHelper.GetCurrentLocaleCode() ?? ""; } catch { return ""; }
+        }
+
+        /// <summary>两边游戏语言不同：对话、电话、提示是主机按主机的语言生成的整句文字，客机看到的会是主机的语言。提示一下。</summary>
+        private static void WarnIfLanguageDiffers(string remote)
+        {
+            string local = LocalLanguage();
+            if (string.IsNullOrEmpty(remote) || string.IsNullOrEmpty(local) || remote == local) return;
+            CoopLog.Info($"两边游戏语言不同：本机 {local}，对方 {remote}");
+            CoopRunner.After(3f, () => UI.Overlay.Toast(L.T("toast_lang_differs"), 6f));
+        }
 
         private static void HandleHello(int peerId, HelloMsg hello)
         {
@@ -532,7 +547,8 @@ namespace ProbablyStolenTogether.Net
             State = SessionState.Connected;
             StatusDetail = L.T("sess_p2_joined", Remote.Name);
             CoopLog.Info($"P2 {Remote.Name} 握手完成（peer {peerId}，SteamID {hello.SteamId}）");
-            SendTo(peerId, new WelcomeMsg { HostName = LocalIdentity.Name, HostSteamId = LocalIdentity.SteamId }, Delivery.Reliable);
+            SendTo(peerId, new WelcomeMsg { HostName = LocalIdentity.Name, HostSteamId = LocalIdentity.SteamId, Language = LocalLanguage() }, Delivery.Reliable);
+            WarnIfLanguageDiffers(hello.Language);
             Connected?.Invoke();
         }
 
@@ -549,6 +565,7 @@ namespace ProbablyStolenTogether.Net
             State = SessionState.Connected;
             StatusDetail = L.T("sess_joined", Remote.Name);
             CoopLog.Info($"握手完成，主机是 {Remote.Name}（SteamID {welcome.HostSteamId}）");
+            WarnIfLanguageDiffers(welcome.Language);
             Connected?.Invoke();
         }
 

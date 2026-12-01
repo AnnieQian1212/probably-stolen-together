@@ -24,7 +24,13 @@ namespace ProbablyStolenTogether.Sync
         {
             None = 0, Introduced = 1, Complete = 2, Wholesale = 4, RegularSellDisable = 8, BargainAvailable = 16,
             AugScanned = 32, NoContraband = 64, UseBudget = 128,
+            // aug 顾客的待机破绽（定住 / 抖动）：主机随机出来的结果（以前客机自己随机，两人看到的不一样，这是认出 aug 的线索）
+            IdleKnown = 256, IdleFreeze = 512, IdleShake = 1024,
         }
+
+        private static readonly AccessTools.FieldRef<StoreClientMono, StoreClient> IdleClient = AccessTools.FieldRefAccess<StoreClientMono, StoreClient>("idleDecisionClient");
+        private static readonly AccessTools.FieldRef<StoreClientMono, bool> IdleFreeze = AccessTools.FieldRefAccess<StoreClientMono, bool>("idleSuppressed");
+        private static readonly AccessTools.FieldRef<StoreClientMono, bool> IdleShake = AccessTools.FieldRefAccess<StoreClientMono, bool>("idleShakeHorizontal");
 
         // ───────────── 主机 ─────────────
 
@@ -68,6 +74,17 @@ namespace ProbablyStolenTogether.Sync
             if (c.isAugScanned) f |= CFlags.AugScanned;
             if (c.noAcceptingContraband) f |= CFlags.NoContraband;
             if (c.useClientBudget) f |= CFlags.UseBudget;
+            try
+            {
+                var mono = StoreClientMono.Instance;
+                if (mono != null && ReferenceEquals(IdleClient(mono), c))
+                {
+                    f |= CFlags.IdleKnown;
+                    if (IdleFreeze(mono)) f |= CFlags.IdleFreeze;
+                    if (IdleShake(mono)) f |= CFlags.IdleShake;
+                }
+            }
+            catch { }
             var m = new CustomerStateMsg
             {
                 Seq = seq,
@@ -130,7 +147,8 @@ namespace ProbablyStolenTogether.Sync
 
         internal static void ClientApply(CustomerStateMsg m)
         {
-            if (!CoopWorld.ClientActive || m.Seq != ClientCustomerSeq) return;
+            // 博士这种外出地点的"顾客"是客机跟着到达时本地造的，没有顾客消息序号（-1）：也按主机的状态改（预算等）
+            if (!CoopWorld.ClientActive || (m.Seq != ClientCustomerSeq && ClientCustomerSeq != -1)) return;
             var c = PlayerStore.Instance?.currentClientInstance?.GetClientBlueprint();
             if (c == null) return;
             try
@@ -150,6 +168,16 @@ namespace ProbablyStolenTogether.Sync
                     c.noAcceptingContraband = (f & CFlags.NoContraband) != 0;
                     c.wholesaleDiscount = m.WholesaleDiscount;
                     c.serviceCost = m.ServiceCost;
+                    if ((f & CFlags.IdleKnown) != 0)
+                    {
+                        var tell = (f & CFlags.IdleFreeze) != 0 ? StoreClient.AugIdleTell.Freeze
+                            : (f & CFlags.IdleShake) != 0 ? StoreClient.AugIdleTell.Seizure : StoreClient.AugIdleTell.Normal;
+                        if (c.augIdleTell != tell)
+                        {
+                            c.augIdleTell = tell;
+                            try { var mono = StoreClientMono.Instance; if (mono != null) IdleClient(mono) = null; } catch { }
+                        }
+                    }
                     if (c.clientBuyingTagList != null) { c.clientBuyingTagList.Clear(); c.clientBuyingTagList.AddRange(m.BuyTags); }
                     if (c.clientBlackTagList != null) { c.clientBlackTagList.Clear(); c.clientBlackTagList.AddRange(m.BlackTags); }
 

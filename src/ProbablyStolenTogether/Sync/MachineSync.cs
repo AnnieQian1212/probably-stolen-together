@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using HarmonyLib;
 using ProbablyStolenTogether.Net;
 using UnityEngine;
@@ -209,6 +210,59 @@ namespace ProbablyStolenTogether.Sync
             var cb = ButtonCallback.GetValue(button) as Action;
             ButtonCallback.SetValue(button, null);
             return cb;
+        }
+
+        // ───── 声音：机器按钮、开关的效果只在主机上执行，里面播的声音（搅拌之类）客机以前听不到 ─────
+        // 主机执行机器操作（自己按的，或者替客机按的）期间播的声音记下来，发给客机照着播
+
+        private static int _soundCaptureDepth;
+        private static readonly List<string> CapturedSounds = new List<string>();
+
+        internal struct SoundCaptureScope : IDisposable
+        {
+            private readonly bool _on;
+            public SoundCaptureScope(bool on) { _on = on; if (on) _soundCaptureDepth++; }
+            public void Dispose() { if (_on) EndSoundCapture(); }
+        }
+
+        internal static SoundCaptureScope CaptureSounds(bool on = true) =>
+            new SoundCaptureScope(on && CoopSession.IsHost && CoopWorld.HostActive);
+
+        internal static void BeginSoundCapture() { if (CoopSession.IsHost && CoopWorld.HostActive) _soundCaptureDepth++; }
+
+        internal static void EndSoundCapture()
+        {
+            if (_soundCaptureDepth <= 0) return;
+            if (--_soundCaptureDepth > 0 || CapturedSounds.Count == 0) return;
+            string list = string.Join(";", CapturedSounds.Distinct().Take(6));
+            CapturedSounds.Clear();
+            if (CoopWorld.HostActive) CoopWorld.SendEvent(EventKind.PlaySound, s: list);
+        }
+
+        internal static void OnSoundPlayed(int which, string id)
+        {
+            if (_soundCaptureDepth > 0 && !string.IsNullOrEmpty(id)) CapturedSounds.Add(which + ":" + id);
+        }
+
+        internal static void ClientPlaySounds(string list)
+        {
+            if (!CoopWorld.ClientActive || string.IsNullOrEmpty(list) || AudioManager.Instance == null) return;
+            foreach (var entry in list.Split(';'))
+            {
+                int cut = entry.IndexOf(':');
+                if (cut <= 0) continue;
+                string id = entry.Substring(cut + 1);
+                try
+                {
+                    switch (entry.Substring(0, cut))
+                    {
+                        case "1": AudioManager.Instance.Play(id); break;
+                        case "3": AudioManager.Instance.Play3(id); break;
+                        default: AudioManager.Instance.Play2(id); break;
+                    }
+                }
+                catch { }
+            }
         }
 
         internal static void RestoreButton(MachineryButton button, Action cb)
@@ -617,8 +671,36 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(MachineryButton), "OnSelect")]
     internal static class Machine_Button
     {
-        private static void Prefix(MachineryButton __instance, out Action __state) => __state = MachineSync.ClientButton(__instance);
-        private static void Postfix(MachineryButton __instance, Action __state) => MachineSync.RestoreButton(__instance, __state);
+        private static void Prefix(MachineryButton __instance, out Action __state)
+        {
+            __state = MachineSync.ClientButton(__instance);
+            // 主机自己按机器按钮：期间播的声音发给客机
+            if (CoopSession.IsHost && CoopWorld.HostActive && !CoopWorld.Applying) MachineSync.BeginSoundCapture();
+        }
+
+        private static void Postfix(MachineryButton __instance, Action __state)
+        {
+            MachineSync.RestoreButton(__instance, __state);
+            if (CoopSession.IsHost && CoopWorld.HostActive && !CoopWorld.Applying) MachineSync.EndSoundCapture();
+        }
+    }
+
+    [HarmonyPatch(typeof(AudioManager), nameof(AudioManager.Play))]
+    internal static class Machine_Sound1
+    {
+        private static void Postfix(string identifier) => MachineSync.OnSoundPlayed(1, identifier);
+    }
+
+    [HarmonyPatch(typeof(AudioManager), nameof(AudioManager.Play2))]
+    internal static class Machine_Sound2
+    {
+        private static void Postfix(string identifier) => MachineSync.OnSoundPlayed(2, identifier);
+    }
+
+    [HarmonyPatch(typeof(AudioManager), nameof(AudioManager.Play3))]
+    internal static class Machine_Sound3
+    {
+        private static void Postfix(string identifier) => MachineSync.OnSoundPlayed(3, identifier);
     }
 
     [HarmonyPatch(typeof(MachineryRadioButton), nameof(MachineryRadioButton.SetOn))]

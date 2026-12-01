@@ -245,9 +245,11 @@ namespace ProbablyStolenTogether.Sync
             uint h = 2166136261;
             h = Fnv(h, item.identifier);
             h = Fnv(h, item.unitCount);
-            h = Fnv(h, item.name ?? "");
-            h = Fnv(h, item.shortDescription ?? "");
-            h = Fnv(h, item.flavorText ?? "");
+            string name = item.name, desc = item.shortDescription, flavor = item.flavorText;
+            if (CoopSession.IsClient && HostTexts.TryGetValue(item.uniqueId, out var ht)) { name = ht.name; desc = ht.desc; flavor = ht.flavor; }
+            h = Fnv(h, name ?? "");
+            h = Fnv(h, desc ?? "");
+            h = Fnv(h, flavor ?? "");
             try
             {
                 var dict = item.state?.dict;
@@ -523,6 +525,7 @@ namespace ProbablyStolenTogether.Sync
 
         public static void OnLocalWorldLoaded()
         {
+            HostTexts.Clear();
             HostLocations.Clear();
             Orphans.Clear();
             PendingInv.Clear();
@@ -833,8 +836,15 @@ namespace ProbablyStolenTogether.Sync
             catch (Exception e) { CoopLog.Warn($"按主机设置 {it.identifier} 的形状出错: {e.Message}"); }
         }
 
+        /// <summary>
+        /// 客机：主机发来的物品原文（名字、简介、风味文字）。客机会把"缺翻译"的占位文字换成自己语言的文字，
+        /// 两边语言不同时，按显示的文字算校验值永远对不上，那件物品每次同步都会被整件重建。客机算校验值时用主机的原文。
+        /// </summary>
+        private static readonly Dictionary<int, (string name, string desc, string flavor)> HostTexts = new Dictionary<int, (string, string, string)>();
+
         private static void CopyTexts(SaveItemNode n, GameItem it)
         {
+            HostTexts[it.uniqueId] = (n.name ?? it.name, n.shortDescription ?? it.shortDescription, n.flavorText ?? it.flavorText);
             if (n.name != null) it.name = LocHelper.RelocalizeIfMissing(n.name);
             if (n.shortDescription != null) it.shortDescription = LocHelper.RelocalizeIfMissing(n.shortDescription);
             if (n.flavorText != null) it.flavorText = LocHelper.RelocalizeIfMissing(n.flavorText);

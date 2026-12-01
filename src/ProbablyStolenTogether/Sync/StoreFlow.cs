@@ -223,7 +223,10 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.ItemToggle:
                         case RequestKind.ChemSelect:
                         case RequestKind.ItemAction:
-                            MachineSync.HostHandle(req); break;
+                            // 机器按钮、开关：期间播的声音也发给客机（按的人是客机）
+                            using (MachineSync.CaptureSounds(req.Kind == RequestKind.MachineWidget || req.Kind == RequestKind.ItemToggle))
+                                MachineSync.HostHandle(req);
+                            break;
                         case RequestKind.AutoPlace:
                             ItemSync.HostHandleRequest(req); break;
                         case RequestKind.PhoneCall:
@@ -292,6 +295,8 @@ namespace ProbablyStolenTogether.Sync
                     PlayerMirror.ClientNotify(m.S, m.S2); break;
                 case EventKind.ConfirmBudget:
                     CustomerState.ClientShowConfirm(m.A); break;
+                case EventKind.PlaySound:
+                    MachineSync.ClientPlaySounds(m.S); break;
                 case EventKind.ScratcherOpen:
                     ItemUse.ClientScratcherOpen(m.A); break;
                 case EventKind.NotifyReputation:

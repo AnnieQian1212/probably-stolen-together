@@ -220,6 +220,7 @@ namespace ProbablyStolenTogether.Net
         public string PlayerName = "";
         public ulong SteamId;
         public List<ModEntry> Mods = new List<ModEntry>();
+        public string Language = "";   // 游戏语言（LocHelper.GetCurrentLocaleCode），两边不同时提示一下
 
         public void Write(NetWriter w)
         {
@@ -228,6 +229,7 @@ namespace ProbablyStolenTogether.Net
             w.Put(PlayerName ?? "");
             w.Put(SteamId);
             w.PutMods(Mods);
+            w.Put(Language ?? "");
         }
 
         public void Read(NetReader r)
@@ -237,6 +239,7 @@ namespace ProbablyStolenTogether.Net
             PlayerName = r.GetString();
             SteamId = r.GetULong();
             Mods = r.GetMods();
+            Language = r.GetString();
         }
     }
 
@@ -245,9 +248,10 @@ namespace ProbablyStolenTogether.Net
         public MsgType Type => MsgType.Welcome;
         public string HostName = "";
         public ulong HostSteamId;
+        public string Language = "";
 
-        public void Write(NetWriter w) { w.Put(HostName ?? ""); w.Put(HostSteamId); }
-        public void Read(NetReader r) { HostName = r.GetString(); HostSteamId = r.GetULong(); }
+        public void Write(NetWriter w) { w.Put(HostName ?? ""); w.Put(HostSteamId); w.Put(Language ?? ""); }
+        public void Read(NetReader r) { HostName = r.GetString(); HostSteamId = r.GetULong(); Language = r.GetString(); }
     }
 
     public enum RejectReason : byte
@@ -679,6 +683,7 @@ namespace ProbablyStolenTogether.Net
         NotifyReputation = 18, // 声望变化提示：S=派系 id, A=变化量
         ScratcherOpen = 19,  // 主机替客机激活刮刮乐、重抽完了：客机打开界面，A=物品 id
         ConfirmBudget = 20,  // 客机那一轮卖东西超出顾客预算：客机弹"是否继续"，A=顾客序号
+        PlaySound = 21,      // 主机执行机器操作时播的声音：S="1:id;2:id"（数字是 AudioManager.Play/Play2/Play3）
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
     }

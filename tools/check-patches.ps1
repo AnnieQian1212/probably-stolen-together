@@ -85,5 +85,55 @@ foreach ($pt in $mod.GetTypes()) {
     }
 }
 
+# ───── 代码里按名字找游戏成员的地方（AccessTools.Method/Field/Property/FieldRefAccess…）─────
+# 游戏更新改了名字时这些地方拿到 null、静默跳过（例如"从备份开房间"的确认框会悄悄失效），补丁检查以前查不到。
+# 找法：调用 AccessTools 的这些方法时，前面几条指令里的 ldstr 是名字；类型来自 ldtoken（typeof）或者泛型参数。
+$reflected = 0
+$accessKinds = @{ 'Method' = 'm'; 'DeclaredMethod' = 'm'; 'Field' = 'f'; 'DeclaredField' = 'f'; 'FieldRefAccess' = 'f'; 'StaticFieldRefAccess' = 'f';
+                  'Property' = 'p'; 'DeclaredProperty' = 'p'; 'PropertyGetter' = 'p'; 'PropertySetter' = 'p' }
+
+function Find-Member($typeDef, $kind, $name) {
+    $t = $typeDef
+    while ($t -ne $null) {
+        switch ($kind) {
+            'm' { if (@($t.Methods | Where-Object { $_.Name -eq $name }).Count -gt 0) { return $true } }
+            'f' { if (@($t.Fields | Where-Object { $_.Name -eq $name }).Count -gt 0) { return $true } }
+            'p' { if (@($t.Properties | Where-Object { $_.Name -eq $name }).Count -gt 0) { return $true } }
+        }
+        if ($t.BaseType -eq $null) { break }
+        try { $t = $t.BaseType.Resolve() } catch { break }
+    }
+    return $false
+}
+
+foreach ($ty in $mod.GetTypes()) {
+    foreach ($m in $ty.Methods) {
+        if (-not $m.HasBody) { continue }
+        $ins = @($m.Body.Instructions)
+        for ($i = 0; $i -lt $ins.Count; $i++) {
+            $op = $ins[$i]
+            if ($op.OpCode.Code -ne 'Call') { continue }
+            $callee = $op.Operand
+            if ($callee -eq $null -or $callee.DeclaringType.FullName -ne 'HarmonyLib.AccessTools') { continue }
+            $kind = $accessKinds[$callee.Name]
+            if ($kind -eq $null) { continue }
+            # 名字：往前找最近的 ldstr；类型：泛型参数，或者往前找最近的 ldtoken
+            $name = $null; $typeRef = $null
+            if ($callee -is [Mono.Cecil.GenericInstanceMethod] -and $callee.GenericArguments.Count -gt 0) { $typeRef = $callee.GenericArguments[0] }
+            for ($j = $i - 1; $j -ge [Math]::Max(0, $i - 8); $j--) {
+                if ($name -eq $null -and $ins[$j].OpCode.Code -eq 'Ldstr') { $name = [string]$ins[$j].Operand }
+                if ($typeRef -eq $null -and $ins[$j].OpCode.Code -eq 'Ldtoken') { $typeRef = $ins[$j].Operand }
+            }
+            if ($name -eq $null -or $typeRef -eq $null) { continue }
+            $reflected++
+            try { $td = $typeRef.Resolve() } catch { $td = $null }
+            $where = "$($ty.Name).$($m.Name)"
+            if ($td -eq $null) { Write-Host "  [错] $where：AccessTools.$($callee.Name) 找不到类型 $($typeRef.FullName)" -ForegroundColor Red; $problems++; continue }
+            if (-not (Find-Member $td $kind $name)) { Write-Host "  [错] $where：AccessTools.$($callee.Name)($($td.Name), `"$name`") 在游戏里找不到" -ForegroundColor Red; $problems++ }
+        }
+    }
+}
+Write-Host "检查了 $reflected 处按名字找游戏成员的地方"
+
 Write-Host "检查了 $checked 个补丁方法"
 if ($problems -eq 0) { Write-Host "补丁检查通过" -ForegroundColor Green; exit 0 } else { Write-Host "$problems 处问题" -ForegroundColor Red; exit 1 }

@@ -582,6 +582,54 @@ namespace ProbablyStolenTogether.Sync
         private static void Postfix(GameItem choiceItem, ref Action __result) => __result = StoreFlow.ClientBackpackChoiceAction(choiceItem, __result);
     }
 
+    // 博士那里：客机跟着到达时不在本地随机生成一份货架（以前会出现主机没有的物品，甚至和已有物品撞号），货架以主机同步来的为准
+    [HarmonyPatch(typeof(StoreClientList), nameof(StoreClientList.PlaceInventorSpecialStock))]
+    internal static class Out_DocSpecialStock
+    {
+        private static bool Prefix() => !CoopWorld.ClientActive;
+    }
+
+    [HarmonyPatch(typeof(StoreClientList), nameof(StoreClientList.PlaceInventorInventory))]
+    internal static class Out_DocStock
+    {
+        private static bool Prefix() => !CoopWorld.ClientActive;
+    }
+
+    // 其他官方 mod 加的外出地点：面板按钮和每帧的 Tick 是那个 mod 自己的逻辑，没法逐个转发给主机。
+    // 客机上不跑 Tick，面板里除了"回去"都不能点（由主机操作），免得只在客机本地生效
+    internal static class ModdedLocation
+    {
+        public static bool Is(AfterhourLocation loc) => loc != null && loc.GetType().Assembly != typeof(MapUIManager).Assembly;
+    }
+
+    [HarmonyPatch(typeof(MapUIManager), "Update")]
+    internal static class Out_ModdedTick
+    {
+        private static bool Prefix(MapUIManager __instance)
+        {
+            if (!CoopWorld.ClientActive || !ModdedLocation.Is(__instance.Current)) return true;
+            var credit = StoreUIManager.Instance?.storeCreditDisplay?.creditDisplayText;
+            if (credit != null && credit.IsActive()) credit.text = PlayerStore.Instance.GetCash() + GeneralHelper.CreditIcon();
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(MapUIManager), "OpenLocationPanel")]
+    internal static class Out_ModdedPanel
+    {
+        private static void Postfix(AfterhourLocation location, CustomUIWindow ___locationPanel)
+        {
+            if (!CoopWorld.ClientActive || !ModdedLocation.Is(location) || ___locationPanel == null || !___locationPanel.IsAlive) return;
+            try
+            {
+                var all = ___locationPanel.root.GetComponentsInChildren<UnityEngine.UI.Selectable>(true);
+                // 最后加的是"回去"按钮，留着能点
+                for (int i = 0; i < all.Length - 1; i++) all[i].interactable = false;
+            }
+            catch (System.Exception e) { CoopLog.Warn("屏蔽其他 mod 地点面板的按钮出错: " + e.Message); }
+        }
+    }
+
     [HarmonyPatch(typeof(EmporiumEntry), nameof(EmporiumEntry.HideResponseWindow))]
     internal static class Out_ResponseHidden
     {
