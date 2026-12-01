@@ -1902,6 +1902,8 @@ namespace ProbablyStolenTogether.Debugging
                                     if (m != null && m.IsValid()) { mk = m; tx = xx; ty = yy; break; }
                                 }
                             if (mk == null) { extra = "no-space"; break; }
+                            string why = ItemSync.WhyNotPredict(it, inv, it.unitCount);
+                            if (why != null) Log("客机不能先放的原因：" + why);
                             mk.TryAcceptOnce(it.unitCount);
                             CoopWorld.ReadPos(it, out int x1, out int y1, out _, out _);
                             extra = $"{tx},{ty}," + (x1 == tx && y1 == ty ? "instant" : "waiting");

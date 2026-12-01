@@ -1112,35 +1112,55 @@ namespace ProbablyStolenTogether.Sync
         /// </summary>
         internal static bool CanPredict(GameItem item, GameInventory target, int amount)
         {
-            if (item == null || target == null || amount < item.unitCount) return false;
+            string why = WhyNotPredict(item, target, amount);
+            if (why == null) return true;
+            if (LoggedPredictReasons.Add(why)) CoopLog.Info("这次移动不在客机本地先放（等主机执行）：" + why);
+            return false;
+        }
+
+        private static readonly HashSet<string> LoggedPredictReasons = new HashSet<string>();
+
+        /// <summary>不能先在本地放的原因；能放返回 null。</summary>
+        internal static string WhyNotPredict(GameItem item, GameInventory target, int amount)
+        {
+            if (item == null || target == null) return "没有物品或格子";
+            if (amount < item.unitCount) return "拆分数量";
             var from = item.parentInventory;
             var rt = CoopWorld.RefOf(target);
             var rf = CoopWorld.RefOf(from);
-            if (!rt.IsValid || !rf.IsValid) return false;
-            if (!PlainKind(rt.Kind) || !PlainKind(rf.Kind)) return false;
-            if (!HostLocations.ContainsKey(item.uniqueId)) return false;
-            if (item.onSlotAddItemFunc != null || item.onSlotRemoveItemFunc != null) return false;
-            return NoHooks(target) && NoHooks(from);
+            if (!rt.IsValid || !rf.IsValid) return "格子不同步";
+            if (!PredictableInv(target, rt) || !PredictableInv(from, rf)) return "格子不在可先放的名单里 " + rf + "→" + rt;
+            if (!HostLocations.ContainsKey(item.uniqueId)) return "主机还没告诉过这件物品的位置";
+            // 每件物品创建时都带一个默认的"放入"钩子（在柜台上加/去临时价格特征，主机的状态到了会整个替换），不算；
+            // 机器、模块这类在它之外又挂了钩子的，或者有"拿出"钩子的，等主机
+            var add = item.onSlotAddItemFunc;
+            if ((add != null && add.GetInvocationList().Length > 1) || item.onSlotRemoveItemFunc != null) return "物品有额外的放入/拿出钩子 " + item.identifier;
+            return null;
         }
 
-        private static bool PlainKind(byte kind)
-        {
-            switch (kind)
-            {
-                case CoopWorld.InvTrash: case CoopWorld.InvSold: case CoopWorld.InvHireling: case CoopWorld.InvVendingMachine:
-                case CoopWorld.InvVendingFountain: case CoopWorld.InvCassette: case CoopWorld.InvDrain: case CoopWorld.InvFaucet:
-                case CoopWorld.InvTrashcan:
-                    return false;
-            }
-            return true;
-        }
-
-        private static bool NoHooks(GameInventory inv)
+        /// <summary>
+        /// 能先在客机本地放的格子：店里的主背包、前后柜台、展示柜、暗格，以及普通容器（储物箱、背包……）里的格子。
+        /// 这些格子的钩子只做记账和界面（教程提示、刷新顾客面板、临时价格特征、容器总价值加减），结果确定，主机的状态到了也以主机为准。
+        /// 机器里的格子、插槽式格子（电池槽这类）、垃圾桶/下水口/售货机这些放进去有效果的格子仍然等主机。
+        /// </summary>
+        private static bool PredictableInv(GameInventory inv, InvRef r)
         {
             if (inv == null) return false;
-            if (ReferenceEquals(inv, EmporiumEntry.Instance?.backInvinvElement)) return true;
-            return inv.onSlotAddItemFunc == null && inv.onSlotAddItemEndFunc == null && inv.onSlotAddItemLateFunc == null
-                && inv.onSlotRemoveItemFunc == null && inv.onSlotRemoveItemEndFunc == null && inv.onSlotRemoveItemLateFunc == null;
+            if (!r.IsContainer)
+            {
+                switch (r.Kind)
+                {
+                    case CoopWorld.InvMain: case CoopWorld.InvBack: case CoopWorld.InvFront: case CoopWorld.InvShowcase:
+                    case CoopWorld.InvHidden: case CoopWorld.InvBackCounter:
+                        return true;
+                }
+                return false;
+            }
+            if (!(inv is GameGridInventory)) return false;
+            var owner = GraphUtils.FindParentType<GameItem>(inv);
+            if (owner == null) return false;
+            try { if (owner.contentWindow?.childElement is MachineryPanelRow) return false; } catch { return false; }
+            return true;
         }
 
         internal static void BeginPredict(GameItem item) => Predicted[item.uniqueId] = Time.unscaledTime + PredictWindow;
