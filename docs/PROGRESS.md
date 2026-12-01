@@ -192,6 +192,72 @@
 
 窗口同步默认打开；首页两个按钮并排；去掉光标旁的动作提示；王哥的技能树页面盖住机器窗口；加热板调节的延迟和卡顿（SPEC 第 97–101 条）。做了英文版（第 102 条），版本 0.1.5，用户准备上传创意工坊。开窗口测试 76/76；客机日志里有 4 次空引用（换日后每秒刷新的名单里留着已销毁的旧机器），已修。
 
+## 2026-12-01 0.1.6 前全面排查（读代码，5 个分身分块：店内营业、物品交互、机器生产、外出和店外、会话和底层）
+
+只读代码得出，没有实测。"确认"=游戏代码和 mod 代码端到端追过；"怀疑"=合理但没追完或要特定时机。路径：游戏文件在 `ps-decompiled\Assembly-CSharp\`，mod 文件在 `src\ProbablyStolenTogether\`。
+
+### A. 卡死、存档、进度丢失
+
+| # | 问题 | 依据 | 把握 |
+|---|---|---|---|
+| A1 | 主机退出后客机自动回主菜单，但没像原版那样清数据（`PlayerStore.Reset/ResetData`、`StoreStation.ResetData`），假存档位留着。客机接着开新游戏：`InitialSave` 被客机存档守卫拦下，存档位一直是假的，这局不来顾客、不换日、不存档 | DisconnectFlow.cs:53 直接 LoadScene；原版 EscapeUIManager.cs:107-110；CoopWorld.cs:29 `IsClientWorld` 看存档位；SessionPatches.cs:57；PlayerStore.cs:860 | 确认 |
+| A2 | 游戏结束不同步：20 处 `ExecuteGameOver`（黑帮、安全官、杀手、卡特尔、逮捕、买断、收房、反应堆、aug…）只在主机显示；夜里结算时出结局不存档，换日快照不发，客机卡在"正在结束这一天" | PlayerStore.cs:1520；EndOfDayUIManager.cs:267-273；StoreClientListMorning.cs:19/40/58/76；mod 里没有任何 GameOver 处理；StoreFlow.cs:864/912 `_nightPending` | 确认 |
+| A3 | 主机在外面时客机加入/重连：客机停在店里，还能发起出门投票，主机在地点里又打开地图 | StoreFlow.cs:110-111 采了 Outside/LocationId 但 :138-163 没用；Snapshot.cs:300-306；StoreFlow.cs:995 不查是否已在外面；MapUIManager.cs:171-210 | 确认 |
+| A4 | 快照丢失或载入失败没有重发，客机一直"正在接收"，之后什么都不同步 | Snapshot.cs:176-184 无超时，:196-201、:366-372 出错只提示；主机只在读档时发（:72-76） | 怀疑 |
+| A5 | 客机存档保护只靠假存档位：快照载入中途抛异常时存档位停在主机的槽号，断开后不回主菜单，睡觉会写进客机自己的同号存档 | PlayerStore.cs:38 存档位会被序列化；Snapshot.cs:235→248 之间出错被 :366-372 吞掉；DisconnectFlow.cs:44 | 怀疑（要先出异常） |
+| A6 | 载入大存档或夜间结算卡主线程超过 30 秒，会被判断线 | SteamP2PTransport.cs:20、161；Ping 只在主线程发 CoopSession.cs:333 | 怀疑 |
+
+### B. 客机做不了或只在客机本地生效
+
+| # | 问题 | 依据 | 把握 |
+|---|---|---|---|
+| B1 | "使用"物品只有交易增幅器、葡萄酒瓶交给主机，其余都在客机本地：吃喝、抽烟、注射、用药、绷带止血带、彩票兑奖、食品券、香水、拆 Lou 的炸弹、思维重编程器、拆鱼饲料/饲料丸/化学补给箱、打开整包刮刮乐、吸粪机器人。本地生成的新物品用客机自己的编号，可能和主机的撞号，主机按编号挪错物品；找不到编号时整店重发 | MachineSync.cs:274（补丁 632-636）；ConsumableHelper.cs:17-84；MedsItemDirectory.cs:266-313；HealthData.cs:88-150；LotteryHelper.cs:503-515；MiscItemDirectory.cs:1253-1261、1430-1446；AmenitiesItemDirectory.cs:655-660；LouBombHelper.cs:22-35；MindReprogrammerHelper.cs:252-277；MaterialDirectory.cs:104-115、147-155；IndustrialFishFeedHelper.cs:93-108；GutterflowPelletHelper.cs:101-116；HusbandryDirectory.cs:94-149；编号 DirectoryMaster.cs:263-266；ItemSync.cs:420、424-428、918 | 确认（撞号是怀疑） |
+| B2 | 只打开界面的工具（放大镜、标签机、蓝标签机、X 光扫描、化学扫描仪、水质扫描仪、水质试纸、植物分析仪）被整个转给主机执行，界面弹在主机屏幕上，客机看不到；鉴定记在主机名下，客机看不到鉴定信息、不能质问 | 第 68 条把客机所有 `GameItem.Target` 转主机（ItemSync.cs:1024-1033→388-416）；ToolDirectory.cs:177-243；AmenitiesItemDirectory.cs:195-204、268-276；HydroponicDirectory.cs:171-177；MedsItemDirectory.cs:476-483；WindowSync.cs:468-476；自动测试直接调 OnInspectItem（AutoTest.cs:1441）没走这条路 | 确认 |
+| B3 | 刮刮乐只在客机本地刮（可反复刮）；有幸运加成时客机打开会本地重抽符号 | ScratcherUIManager.cs:44、63-65；ScratcherHelper.cs:109-122；SCRATCHER_* 不在转发名单 MachineSync.cs:294-299 | 确认 |
+| B4 | 电脑上交订单只在客机本地执行（删物品、加钱、加声望），主机那单还在 | StoreRequestElement.cs:64-70→StoreRequest.cs:248-300；mod 只同步电脑开关 WindowSync.cs:456 | 确认 |
+| B5 | 鉴定服务（给鉴定顾客填价格）只在客机本地执行 | InspectionUIManager.cs:673-677→AppraisalServiceHelper.cs:151-215 | 确认 |
+| B6 | 配给站"兑换全部食品券""兑换彩票"只在客机本地 | CommissaryUIManager.cs:81-99；CommissaryData.cs:238-247；StoreExtras.cs:429-445 只补了开关和购买 | 确认 |
+| B7 | 客机的"壳"顾客缺字段：以物易物、买情报的"接受"一直灰；枪匠订单平板空白；看不到批发报价；预算只在进店时发一次；生意做完按钮还能点，点了占走这一轮，主机反被挡 | CustomerMsg（Protocol.cs:704）缺 isIntroduced、barterOffer、serviceCost、gunOrderData、isOfferWholesale、isBusinessComplete；NegociationUIManager.cs:288、852、916-958；StoreFlow.cs:386-410、592 | 确认 |
+| B8 | 客机卖东西超出顾客预算："是否继续"确认框弹在主机，主机点"是"又因为这一轮归客机被挡，谁都确认不了 | NegociationUIManager.cs:847；PlayerStore.cs:2818；StoreFlowPatches.cs:248-252；StoreFlow.cs:535 | 确认 |
+| B9 | 客机点平板里的物品行：自己不选中，改的是主机的选中；两人点同一行等于取消；限购一件的顾客成交的是主机选中的那件 | StoreFlow.cs:608-611；NegociationUIManager.cs:899-903、1152-1164 | 确认 |
+| B10 | 客机"送走顾客"按钮没反应（被拦下但没发请求） | StoreDismissButton.cs:51；StoreFlowPatches.cs:140-144 | 确认 |
+| B11 | 客机点料斗"立即转移"、出口料斗"使用"、吸粪机器人、右键"全部取出"：每个空位只过去一件（客机按没变的格子给每件算位置） | HopperHelper.cs:737-778；HusbandryDirectory.cs:112-130；GameItem.cs:1497-1518；ItemSync.cs:1014-1015 只在多选时用 AutoPlace | 确认 |
+| B12 | 多选在同一格子里整组平移、右键整理/撤销整理：主机只挪了一部分，客机整格重建，卡顿 | ItemMultiSelectHandler.cs:820-897（CommitPrecisePlacement）；InventorySortHelper.cs:253-272；ItemSync.cs:959-961、1056-1066 | 确认 |
+| B13 | 当天解锁的外出内容客机要到第二天才有：第 11 天开放的配给站、导师介绍完外出（当晚客机点店门没反应）、博士自我介绍完 | StoreShutterButton.cs:157-161 在客机被关掉（ClientSuppression.cs:47-51）；StoreClientDialogList.cs:151；StoreClientListStory.cs:1306；店铺状态（Protocol.cs:411）不带这些开关 | 确认 |
+| B14 | 主机关掉自己的选背包窗口后，客机的窗口还开着，之后随时选一个，主机就打开地图（即使在睡觉流程里） | ResponseList.cs:26；StoreFlow.cs:1002-1038、1075-1080 | 路径确认 |
+| B15 | 客机在应用主机的移动时触发机器的放入钩子：饲料机自动搅拌在客机本地宰杀（带随机）、料斗"放入时转移"在客机又发一遍移动 | GameGridInventory.cs:727-736；MachineFeedDispenser.cs:106-109、185-223；HopperHelper.cs:263-310；ItemSync.cs:593-609 | 怀疑（看时机） |
+| B16 | `EnableTag/DisableTag` 不经过 `ModifyTag`，没转主机：储物舱标签名全清空、清空饲料机时的朊病毒标记（主机留着会判定必定感染） | GameItem.cs:708-734；StorageExpansionHelper.cs:217-220；MachineFeedDispenser.cs:365-372；HusbandryHelper.cs:647；MachineSync.cs:646-650 | 确认 |
+| B17 | 客机本地改的小标签不转主机，过一会儿被改回：固定物品、黑灯切换、书翻页、Lou 玩具箱已打开 | ItemPinHelper.cs:59-62；BlackLampHelper.cs:57-66；PaperUIManager.cs:238-307；ItemMouseDoubleClickHandler.cs:194-196 | 确认 |
+| B18 | 客机改料斗颜色，两边的图都不变 | HopperHelper.cs:384-439；MachineSync.cs:317-335；ItemSync.cs:789-790 | 确认 |
+| B19 | 鉴定证书窗口里屏蔽的物品类型只改客机本地 | AppraisalItemsWindow.cs:92-104；AppraisalItemRegistry.cs:126 | 确认 |
+| B20 | 拾荒剩余次数、受伤、结果提示只在主机；主机受伤后客机还能点但没反应 | ScavHelper.cs:70-131；MapUIManager.cs:433-453 | 确认 |
+| B21 | 博士那里：客机到达时本地随机生成一份货架；博士预算卖东西后不更新 | DrJacksonLocation.cs:90-111；PlayerStore.cs:2748；NegociationUIManager.cs:798 | 怀疑 |
+| B22 | 其他 mod 加的外出地点：面板按钮和 Tick 在客机本地跑 | MapUIManager.cs:80-90、377-389；StoreFlow.cs:52-79 | 确认 |
+| B23 | 电话：主机正在通话时客机拨号会把主机挂掉（不是先到先得）；客机电话簿收到新状态后不重建 | PhoneSync.cs:73、231-245；PhoneUIManager.cs:237 | 确认 |
+| B24 | 换日后客机还在载入快照时，主机点卷帘门直接开店、不弹投票；早上特殊访客的台词客机收不到；中途加入时主机正停在对话选项上，客机看不到这句 | Snapshot.cs:99；CoopWorld.cs:38；StoreFlowPatches.cs:25-40、127；StoreFlow.cs:82-92 | 确认 |
+| B25 | 两边校验值不一致时只导出状态、不修复（`SnapshotReason.Resync` 从没发过） | Checksums.cs:56-60；Protocol.cs:358 | 确认 |
+| B26 | 拿着物品的锁：多选拖动两边都不加锁；客机拿着的物品被主机删掉后不再被跟踪，取消拖动后成了"幽灵物品"；整件重建时走 AbortDrag 不释放锁 | ItemMultiSelectHandler.cs:579-604；ItemSync.cs:888-890、1086-1090、650；ItemMouseDragHandler.cs:380-386 | 部分确认 |
+| B27 | 拖到容器图标上放下：客机拦截后返回 0，同一请求连发 40 次，主机反复取出放回（改枪槽会连响音效） | ItemMouseDragHandler.cs:615-630；GunModHelper.cs:170-179 | 请求次数确认 |
+
+### C. 显示问题和小问题
+
+| # | 问题 | 依据 | 把握 |
+|---|---|---|---|
+| C1 | 温度不同步：加热板读数、冰箱降温、放凉中的容器，客机停在旧值（状态哈希没算 `valueDouble`）；标签机"重复上次标签"改的假成色客机看不到（哈希没算 `fakeCondition`） | ItemSync.cs:262-268、275-286；MachineHeatingPlate.cs:177-181；MachineFridge.cs:239-256；ChemicalHelper.cs:172-188；LabelerUIManager.cs:111-112 | 确认 |
+| C2 | 客机拖滑块后旁边的数字不变（饲料机目标 %、自动屠宰机体重/年龄/保留数）：保护期内跳过的 onLoaded 之后没补 | MachineSync.cs:227-250、539-540、598-611；MachineFeedDispenser.cs:82-97；MachineAutoButcher.cs:366-373、647-668 | 确认 |
+| C3 | 声望值、"声望 +N"提示、通缉海报"已逮捕"白天不同步；客机看到的王哥升级价格不对（天赋折扣、其他升级改价后只回传了买下那一项）；客机代买会改掉主机页面的选中项；旅行投票不检查地点是否可见 | StoreReputation.cs:121、433；PlayerStore.cs:3397；NetworkUpgradeList.cs:194-224；StoreExtras.cs:199、211-239；StoreFlow.cs:1102-1109 | 确认 |
+| C4 | 回店、出门投票里，同意的一方看不到"地上的东西会丢""后柜台还有东西"的警告 | StoreFlowPatches.cs:549-563；StoreFlow.cs:998、1126；Votes.cs:194-196 | 确认 |
+| C5 | 关店时顾客说的话客机本地重新随机，可能停在第一句 | StoreFlow.cs:151→StoreShutterButton.cs:224-229→StoreClientDialogList.cs:93 | 确认 |
+| C6 | aug 顾客的待机破绽（定住、抖动）客机本地随机，两人看到的不一样（这是认出 aug 的线索） | StoreClientMono.cs:244-252 | 确认 |
+| C7 | 物品换外观时格子尺寸不跟着变（老鼠被杀/长大、鱼长大）：客机只换图不换形状 | ItemSync.cs:750-751、789-790；HusbandryHelper.cs:287；AquacultureHelper.cs:546、1185 | 怀疑 |
+| C8 | 声音只在一边：搅拌等按钮音效只在执行的一方；匹配标签丢了 lowkey 参数，主机多播一段胜利音乐 | MachineBlender.cs:31；MachineFeedDispenser.cs:229；WindowSync.cs:400；ChemScannerUIManager.cs:330 | 确认 |
+| C9 | 两人游戏语言不同：对话、电话、提示按整句发，客机看到主机的语言；某条文字主机语言缺翻译、客机有时，物品哈希永远对不上，所在格子每次同步都重建 | Protocol.cs:766-812；StoreFlow.cs:297、449、1107；ItemSync.cs:248-250、571、806；LocHelper.cs:228 | 显示确认，重建怀疑 |
+| C10 | 掉线后马上重进被提示"房间已满"（主机还没发现旧连接断了） | SteamP2PTransport.cs:178-192；CoopSession.cs:472、495 | 确认 |
+| C11 | "等待重连"状态可能残留（等待窗口开着时出结局、直接回主菜单），之后单人游戏的每秒物品模拟全停 | DisconnectFlow.cs:85-98；ClientSuppression.cs:22；GameOverUIManager.cs:98-105 | 怀疑 |
+| C12 | `tools\check-patches.ps1` 只查 `[HarmonyPatch]`，查不到约 30 处 `AccessTools.Method/Field(typeof(X), "名字")`；游戏改名后这些地方静默跳过（例如从备份开房间的确认框会悄悄失效） | CoopPanel.cs:150、436；StoreFlow.cs:528、668-686、895；Snapshot.cs:317-321 等 | 确认 |
+
+查过、看起来没问题的（各块汇总）：开店/关店/睡觉/结束一天/出门的投票；对话推进和选项；质问；议价按钮的随机只在主机；结算平板服务勾选；单件拖放、旋转、拆分、快速转移、多选拖进别的格子；刀、手术工具、螺丝刀、焊枪、开锁、拆解、倒水；改枪装弹；加热板、化学精加工机、搅拌机、瓶子打印机、箱子分发机、售货机、葡萄酒、自动屠宰机按钮、只在夜里运行的机器（换日快照同步）；出门主流程、配给站购买、拾荒掉落在主机掷骰、电话拨号和对话、王哥升级页开关和购买、霰弹枪；握手、版本和 mod 列表检查、分片和压缩、存档守卫（正常流程）、难度、mod 设置；12 月 10 日游戏更新的扫描规则（ScanCheck 覆盖完整，游戏更新后要重新编译 ScanCheck 再扫一遍 Release）。Raid、Combat、Ship、Overworld、Space*Trigger、TraderStation、Station 是旧原型代码，店铺流程不用。
+
 ## 待确认（规格没覆盖、先按"主机说了算、先到先得"处理的）
 
 阶段结束时一起问。
