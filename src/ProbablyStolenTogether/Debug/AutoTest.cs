@@ -270,7 +270,7 @@ namespace ProbablyStolenTogether.Debugging
         private static IEnumerator V020Tests()
         {
             Log("── 0.2.0：使用物品、玩家状态同步、工具界面、送走顾客 ──");
-            if (!EmporiumEntry.Instance.frontInvinvElement.CanTakeAnything()) PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+            PlayerStore.Instance.RemoveNotOwnedItemFromTable(); // 测试用的东西要放到柜台上：先清掉顾客摆的东西（柜台满了会放不下）
 
             // 1. 客机用绷带：主机执行（以前只在客机本地生效）
             var hd = PlayerStore.Instance.healthData;
@@ -304,9 +304,11 @@ namespace ProbablyStolenTogether.Debugging
             }
 
             // 3. 客机用放大镜：界面开在客机上，不弹在主机
+            PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+            yield return Delay(1f);
             var mag = DirectoryMaster.Item("magnifier");
             var cig = PreBuiltItemHelper.FakeCigarette();
-            bool magOk = mag != null && PlayerStore.Instance.TryAddDirectSellingItemToTable(mag, true);
+            bool magOk = mag != null && GraphUtils.TryAcceptAll(EmporiumEntry.Instance.invElement, mag) == 0; // 放大镜放进主机的格子（工具放不上柜台）
             bool cigOk = PlayerStore.Instance.TryAddDirectSellingItemToTable(cig, false);
             Record("主机在柜台上放放大镜和一包烟（测试用）", magOk && cigOk, $"放大镜 {magOk}，烟 {cigOk}");
             if (magOk && cigOk)
@@ -619,7 +621,7 @@ namespace ProbablyStolenTogether.Debugging
             yield return Delay(1f);
             yield return EnsureCustomer();
             if (PlayerStore.Instance.currentClientInstance == null) { Record("质问测试：叫来顾客", false, "没有顾客"); yield break; }
-            if (!EmporiumEntry.Instance.frontInvinvElement.CanTakeAnything()) PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+            PlayerStore.Instance.RemoveNotOwnedItemFromTable(); // 测试用的东西要放到柜台上：先清掉顾客摆的东西（柜台满了会放不下）
 
             // 测试用：在柜台上放一包自称是真货的假烟（游戏里会有顾客拿这种烟来卖），让客机来质问
             var cig = PreBuiltItemHelper.FakeCigarette();

@@ -26,6 +26,17 @@ Trading, bargaining, machines, phone calls and trips outside are shared, and big
 Both subscribe, the host picks Co-op → Host a room in the main menu, and the friend joins through the Steam friends list.
 ```
 
+## 更新说明 v0.2.0
+
+```
+v0.2.0
+- The client's item use (food, meds, lottery, unpacking...), tools (magnifier, labelers, scanners) and trades (barter, info, gun orders, wholesale) now work properly.
+- Game over, joining while the host is outside, and leaving to the menu are handled.
+- Many smaller sync fixes. Both players need this version to connect.
+```
+
+（中文：客机的使用物品、工具、各种交易现在都正常了；结局、主机在外面时加入、回主菜单都处理了；还有很多同步的小修复。两个人都要更新到这个版本才能连上。）
+
 ## 更新说明 v0.1.5（第一次上传）
 
 ```
