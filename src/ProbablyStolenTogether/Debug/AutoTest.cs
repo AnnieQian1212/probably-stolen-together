@@ -1,4 +1,4 @@
-#if COOP_DEV
+﻿#if COOP_DEV
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -150,6 +150,8 @@ namespace ProbablyStolenTogether.Debugging
                         case "shotgun": yield return ShotgunTest(); break;
                         case "evening": yield return Evening(); break;
                         case "extras": yield return Extras(); break;
+                        case "v020": yield return V020Tests(); break;
+                        case "gameover": yield return GameOverTest(); break;
                         default: Log("不认识的步骤 " + step); break;
                     }
                 }
@@ -231,6 +233,9 @@ namespace ProbablyStolenTogether.Debugging
                 yield return ConfrontTest();
                 yield return ShotgunTest();
 
+                // ── 0.2.0：使用物品交给主机、健康和声望同步、放大镜界面在客机、送走顾客按钮 ──
+                yield return V020Tests();
+
                 // ── 关店投票（客机发起，主机自动同意） ──
                 // 店里有不能送走的顾客（例如安全检查员）时游戏本身不让关店：先由主机把顾客都打发走
                 for (int i = 0; i < 6 && !StoreFlow.ShutterWouldClose(); i++)
@@ -254,7 +259,90 @@ namespace ProbablyStolenTogether.Debugging
             // ── 结算换日 ──
             yield return EndDay();
 
+            // ── 结局：两边都显示（放在最后，结局后不再继续玩） ──
+            yield return GameOverTest();
+
             yield return Finish();
+        }
+
+        // ═════════════ 0.2.0 新增 ═════════════
+
+        private static IEnumerator V020Tests()
+        {
+            Log("── 0.2.0：使用物品、玩家状态同步、工具界面、送走顾客 ──");
+            if (!EmporiumEntry.Instance.frontInvinvElement.CanTakeAnything()) PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+
+            // 1. 客机用绷带：主机执行（以前只在客机本地生效）
+            var hd = PlayerStore.Instance.healthData;
+            hd.woundState = Math.Max(hd.woundState, 2);
+            hd.isWoundStable = false;
+            var bandage = DirectoryMaster.Item("bandage_item");
+            bool added = bandage != null && PlayerStore.Instance.TryAddDirectSellingItemToTable(bandage, true);
+            Record("主机在柜台上放一卷绷带（测试用）", added, bandage != null ? $"uid={bandage.uniqueId}" : "造不出绷带");
+            if (added)
+            {
+                int bid = bandage.uniqueId;
+                yield return Delay(2f);
+                yield return ClientDo("activate", bid.ToString());
+                yield return Wait(() => CoopWorld.FindItem(bid) == null, 6f);
+                Record("客机用绷带：主机上执行（绷带用掉、伤口稳住）", CoopWorld.FindItem(bid) == null && hd.isWoundStable, $"绷带还在 {CoopWorld.FindItem(bid) != null}，伤口稳住 {hd.isWoundStable}");
+                yield return Delay(1.5f);
+                yield return ClientDo("health");
+                Record("客机的健康状态跟着主机变", LastReply?.S2 == "stable", LastReply?.S2 ?? "(客机没回复)");
+                yield return Converge("用绷带后两边一致", 15f);
+            }
+
+            // 2. 声望白天变化传到客机
+            var rep = PlayerStore.Instance.storeReputations?.FirstOrDefault(r => r != null);
+            if (rep != null)
+            {
+                rep.ModReputationRaw(3);
+                yield return Delay(1.5f);
+                yield return ClientDo("rep", rep.factionId);
+                Record("声望变化马上传到客机", LastReply?.S2 == rep.GetReputation().ToString(), $"主机 {rep.GetReputation()} / 客机 {LastReply?.S2}");
+                rep.ModReputationRaw(-3);
+            }
+
+            // 3. 客机用放大镜：界面开在客机上，不弹在主机
+            var mag = DirectoryMaster.Item("magnifier");
+            var cig = PreBuiltItemHelper.FakeCigarette();
+            bool magOk = mag != null && PlayerStore.Instance.TryAddDirectSellingItemToTable(mag, true);
+            bool cigOk = PlayerStore.Instance.TryAddDirectSellingItemToTable(cig, false);
+            Record("主机在柜台上放放大镜和一包烟（测试用）", magOk && cigOk, $"放大镜 {magOk}，烟 {cigOk}");
+            if (magOk && cigOk)
+            {
+                yield return Delay(2f);
+                yield return ClientDo("magnify", $"{mag.uniqueId},{cig.uniqueId}");
+                Record("客机用放大镜：界面开在客机上", LastReply?.S2 == "client-open", LastReply?.S2 ?? "(客机没回复)");
+                bool hostOpened = InspectionUIManager.Instance != null && ReferenceEquals(InspectionUIManager.Instance.currentInspectingItem, cig);
+                Record("主机这边没有弹出鉴定界面", !hostOpened, hostOpened ? "主机弹了" : "");
+            }
+            if (mag != null) { try { mag.Destroy(); } catch { } }
+            PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+            yield return Delay(2f);
+
+            // 4. 客机点"送走顾客"
+            yield return EnsureCustomer();
+            var c = PlayerStore.Instance.currentClientInstance?.GetClientBlueprint();
+            if (c != null && c.dismissable)
+            {
+                yield return Delay(2f);
+                yield return ClientDo("dismissbtn");
+                yield return Wait(() => PlayerStore.Instance.currentClientInstance == null, 10f);
+                Record("客机点送走顾客，主机上顾客离开", PlayerStore.Instance.currentClientInstance == null, c.identifier);
+            }
+            else Log("现在的顾客不能送走，跳过送走按钮的测试");
+            yield return Delay(2f);
+        }
+
+        private static IEnumerator GameOverTest()
+        {
+            Log("── 结局 ──");
+            if (GameOverUIManager.Instance == null) { Log("没有结局界面，跳过"); yield break; }
+            PlayerStore.Instance.ExecuteGameOver("rent");
+            yield return Delay(3f);
+            yield return ClientDo("gameover");
+            Record("主机出了结局，客机也显示结局画面", LastReply?.S2 == "showing", LastReply?.S2 ?? "(客机没回复)");
         }
 
         private static List<GameItem> NonOwnedBack()
@@ -1407,6 +1495,34 @@ namespace ProbablyStolenTogether.Debugging
                 switch (cmd)
                 {
                     case "report": break;
+                    case "activate":
+                        {
+                            var it = CoopWorld.FindItem(int.Parse(arg));
+                            if (it == null) { result = "找不到物品"; break; }
+                            it.ActivateSlotItem();
+                            break;
+                        }
+                    case "health": extra = PlayerStore.Instance.healthData.isWoundStable ? "stable" : "unstable"; break;
+                    case "rep":
+                        {
+                            var r = PlayerStore.Instance.storeReputations?.FirstOrDefault(x => x != null && x.factionId == arg);
+                            extra = r != null ? r.GetReputation().ToString() : "none";
+                            break;
+                        }
+                    case "magnify":
+                        {
+                            var p = arg.Split(',');
+                            var tool = CoopWorld.FindItem(int.Parse(p[0]));
+                            var target = CoopWorld.FindItem(int.Parse(p[1]));
+                            if (tool == null || target == null) { result = "找不到物品"; break; }
+                            tool.Target(target);
+                            var ui = InspectionUIManager.Instance;
+                            extra = ui != null && ReferenceEquals(ui.currentInspectingItem, target) ? "client-open" : "not-open";
+                            if (ui != null) ui.CloseUI();
+                            break;
+                        }
+                    case "dismissbtn": PlayerStore.Instance.TryPlayerDismissCurrentClient(false); break;
+                    case "gameover": extra = GameOverUIManager.Instance != null && GameOverUIManager.Instance.IsShowing ? "showing" : "not-showing"; break;
                     case "morning": extra = MorningInfo(); break;
                     case "bubble": extra = BubbleInfo(); break;
                     case "services": extra = StoreFlow.ServicesText(); break;
