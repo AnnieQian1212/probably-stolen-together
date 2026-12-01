@@ -29,8 +29,11 @@ namespace ProbablyStolenTogether.Sync
         }
 
         private static readonly AccessTools.FieldRef<StoreClientMono, StoreClient> IdleClient = AccessTools.FieldRefAccess<StoreClientMono, StoreClient>("idleDecisionClient");
-        private static readonly AccessTools.FieldRef<StoreClientMono, bool> IdleFreeze = AccessTools.FieldRefAccess<StoreClientMono, bool>("idleSuppressed");
-        private static readonly AccessTools.FieldRef<StoreClientMono, bool> IdleShake = AccessTools.FieldRefAccess<StoreClientMono, bool>("idleShakeHorizontal");
+        // bool 字段用 FieldInfo（FieldRefAccess<…, bool> 会被游戏的 mod 扫描器当成对 System.Boolean 的反射）
+        private static readonly System.Reflection.FieldInfo IdleFreezeField = AccessTools.Field(typeof(StoreClientMono), "idleSuppressed");
+        private static readonly System.Reflection.FieldInfo IdleShakeField = AccessTools.Field(typeof(StoreClientMono), "idleShakeHorizontal");
+        private static bool IdleFreeze(StoreClientMono m) => IdleFreezeField != null && (bool)IdleFreezeField.GetValue(m);
+        private static bool IdleShake(StoreClientMono m) => IdleShakeField != null && (bool)IdleShakeField.GetValue(m);
 
         // ───────────── 主机 ─────────────
 

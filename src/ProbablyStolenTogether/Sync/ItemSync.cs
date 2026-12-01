@@ -245,6 +245,8 @@ namespace ProbablyStolenTogether.Sync
             uint h = 2166136261;
             h = Fnv(h, item.identifier);
             h = Fnv(h, item.unitCount);
+            // 物品价值（试纸用过、刮刮乐刮开后会改成 0，中奖后改成奖金）
+            h = Fnv(h, item.unitValue.GetHashCode());
             string name = item.name, desc = item.shortDescription, flavor = item.flavorText;
             if (CoopSession.IsClient && HostTexts.TryGetValue(item.uniqueId, out var ht)) { name = ht.name; desc = ht.desc; flavor = ht.flavor; }
             h = Fnv(h, name ?? "");
@@ -288,8 +290,10 @@ namespace ProbablyStolenTogether.Sync
                         h = Fnv(h, f.isExposing ? 1 : 0);
                         h = Fnv(h, f.isDisabled ? 1 : 0);
                         h = Fnv(h, f.customIntValue1);
-                        // 标签机"重复上次标签"只改假成色
+                        // 标签机"重复上次标签"只改假成色；扫描仪匹配会同时改真假成色和"已匹配"
                         h = Fnv(h, f.fakeCondition?.identifier ?? "");
+                        h = Fnv(h, f.realCondition?.identifier ?? "");
+                        h = Fnv(h, f.isFeatureMatch ? 1 : 0);
                     }
                 }
             }
@@ -492,6 +496,13 @@ namespace ProbablyStolenTogether.Sync
             bool granted = !Holders.TryGetValue(id, out int holder) || holder == 2;
             if (granted) Holders[id] = 2;
             CoopSession.Send(new LockResultMsg { UniqueId = id, Granted = granted, Holder = granted ? 2 : holder }, Delivery.Reliable);
+        }
+
+        /// <summary>主机：两边物品不一致，下一次扫描把所有格子重发一遍（客机按校验值发现不同的物品会再要完整数据）。</summary>
+        internal static void HostResyncAll()
+        {
+            SentInvHash.Clear();
+            _nextSweep = 0f;
         }
 
         /// <summary>请求没执行成功：让下一次扫描重新发这个物品所在的格子，客机那边会被纠正回原位。</summary>

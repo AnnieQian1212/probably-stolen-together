@@ -288,7 +288,7 @@ namespace ProbablyStolenTogether.Sync
                 case EventKind.Toast:
                     UI.Overlay.Toast(L.T(string.IsNullOrEmpty(m.S) ? "toast_request_rejected" : m.S, other), 2.5f); break;
                 case EventKind.ChecksumMismatch:
-                    Debugging.Checksums.OnRemoteMismatch(); break;
+                    Debugging.Checksums.OnRemoteMismatch(m.A, m.B); break;
                 case EventKind.GameOver:
                     GameOverSync.ClientShow(m.S); break;
                 case EventKind.NotifyText:
@@ -1044,6 +1044,16 @@ namespace ProbablyStolenTogether.Sync
         }
 
         /// <summary>主机：夜间结算后的自动存档完成 → 把新的一天整店发给客机。</summary>
+        /// <summary>主机：两边状态不一致，把店铺状态重发一遍（不一致的是顾客时连顾客一起）。</summary>
+        internal static void HostResyncState(bool customer)
+        {
+            _lastState = null;
+            HostBroadcastState();
+            var current = PlayerStore.Instance?.currentClientInstance;
+            if (customer && current != null) SendCustomer(current, present: true);
+            CustomerState.OnRemoteWorldReady();
+        }
+
         /// <summary>主机：出了结局（不会再存档、换日），清掉"等着把新的一天发给客机"。</summary>
         internal static void ClearNightPending() => _nightPending = false;
 
