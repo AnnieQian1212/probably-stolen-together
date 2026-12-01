@@ -162,7 +162,6 @@ namespace ProbablyStolenTogether.Sync
         internal static bool AllowShootingCall => !CoopWorld.ClientActive || _mirroringShoot;
 
         /// <summary>客机现在是不是在瞄准画面（自动测试用）。</summary>
-        internal static bool ClientShooting => _clientShooting;
 
         /// <summary>
         /// 谁举的枪（玩家编号，0 = 没人举）。两边都进入瞄准画面，但只有举枪的人能开枪、放下

@@ -605,7 +605,6 @@ namespace ProbablyStolenTogether.Net
         SharedPanel = 17,    // 两人共用的界面开关：A=哪个界面（1=配给站交易）, B=1 打开 / 0 关上
         DialogueAdvance = 20,// 推进对话（Space 或点气泡）
         DialogueChoice = 21, // A=选项序号
-        ClickCustomer = 22,  // 点顾客（打开交易平板）
         Confront = 23,       // 当面质问：A=勾选的瑕疵（第 1-5 项的位掩码）, B=物品 id
         Negotiation = 30,    // A=NegotiationButton, B=参数（行物品 id 等）
         Bargain = 31,        // A=BargainType, B=百分比
@@ -883,7 +882,7 @@ namespace ProbablyStolenTogether.Net
         }
     }
 
-    public enum DialogueOp : byte { FinishTyping = 1, ShowChoices = 2, End = 3, HideChoices = 4 }
+    public enum DialogueOp : byte { FinishTyping = 1, End = 3, HideChoices = 4 }
 
     public sealed class DialogueControlMsg : IMessage
     {
@@ -933,7 +932,7 @@ namespace ProbablyStolenTogether.Net
     public enum DayFlowOp : byte
     {
         EndOfDayOpen = 1, EndOfDayClose = 2, ReadyState = 3, NightStarted = 4,
-        BackpackChoose = 10, BackpackChosen = 11, MapOpen = 12, MapClose = 13, Traveled = 14, Returned = 15,
+        BackpackChoose = 10, MapOpen = 12, MapClose = 13, Traveled = 14, Returned = 15,
         BackpackCancel = 16,   // 主机没选背包就关了选背包窗口：客机也关上
     }
 

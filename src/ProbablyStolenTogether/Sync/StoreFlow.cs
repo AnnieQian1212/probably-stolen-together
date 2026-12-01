@@ -207,6 +207,7 @@ namespace ProbablyStolenTogether.Sync
             // 重发快照的请求在客机还没载入完时就会来，不受 HostActive 限制
             if (req.Kind == RequestKind.SnapshotRetry) { Snapshot.HostResend(); return; }
             if (!CoopWorld.HostActive && req.Kind != RequestKind.ReleaseItem) return;
+            var touched = ItemSync.TouchedBy(req);
             try
             {
                 using (CoopWorld.AsActor(2))
@@ -269,6 +270,11 @@ namespace ProbablyStolenTogether.Sync
             {
                 CoopLog.Error($"执行 P2 的请求 {req.Kind} 出错: {e}");
             }
+            // 执行完客机的请求：涉及的格子、店铺状态、顾客状态、玩家状态当帧就发，不等各自的定时检查
+            ItemSync.AfterClientRequest(req, touched);
+            _nextStateSend = 0f;
+            CustomerState.Poke();
+            PlayerMirror.Poke();
         }
 
         private static void OnEvent(EventMsg m)
@@ -874,7 +880,7 @@ namespace ProbablyStolenTogether.Sync
         {
             if (!_tabletDirty || Time.unscaledTime < _nextTabletRefresh) return;
             _tabletDirty = false;
-            _nextTabletRefresh = Time.unscaledTime + 0.3f;
+            _nextTabletRefresh = Time.unscaledTime + 0.1f;
             try { using (CoopWorld.Apply()) NegociationUIManager.Instance?.RefreshUI(); }
             catch { }
         }

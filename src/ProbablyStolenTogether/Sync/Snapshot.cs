@@ -44,7 +44,6 @@ namespace ProbablyStolenTogether.Sync
         internal static int PendingId;
 
         public static bool ClientLoading => PendingStore != null;
-        public static float ReceiveProgress => _rxChunks == 0 ? 0f : (float)_rxGot / _rxChunks;
 
         public static void Init()
         {

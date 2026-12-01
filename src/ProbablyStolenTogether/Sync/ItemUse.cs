@@ -105,7 +105,6 @@ namespace ProbablyStolenTogether.Sync
             {
                 case MachineSync.ItemActionKind.ScanOp: HostScan(it, (ScanOp)req.C); return true;
                 case MachineSync.ItemActionKind.LabelSet: HostLabelSet(it, req.C, req.D, req.S ?? ""); return true;
-                case MachineSync.ItemActionKind.ScratchOpen: return true; // 激活走 Activate；这个保留给以后
                 case MachineSync.ItemActionKind.ScratchStart: HostScratchStart(it); return true;
                 case MachineSync.ItemActionKind.ScratchSlot: if (req.C >= 1 && req.C <= 3) ScratcherHelper.MarkSymbolScratched(it, req.C); return true;
                 case MachineSync.ItemActionKind.MindApply: HostMindApply(it, req.S ?? ""); return true;

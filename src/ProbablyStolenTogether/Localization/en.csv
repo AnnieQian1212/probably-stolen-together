@@ -104,14 +104,6 @@ reject_mod_list,Mod lists differ
 reject_timeout,Handshake timed out
 
 # ── Partner's screen (after "in") ──
-place_menu,the main menu
-place_loading,loading
-place_shop,the shop
-place_map,the map
-place_outside,outside
-place_shooting,shooting mode
-place_magnifying,magnifier view
-place_end_of_day,the end-of-day tablet
 
 # ── Top-left status bar ──
 hud_hosting,Waiting for P2 to join…
@@ -226,7 +218,6 @@ wait_reconnecting,Waiting to reconnect
 # {0} host's name
 toast_host_left_menu,{0} left. Returning to the main menu…
 toast_join_from_menu,Go back to the main menu to join.
-toast_host_only,Only the host can do this for now.
 # {0} partner name
 toast_request_rejected,{0} couldn't do that
 toast_cannot_now,Not right now

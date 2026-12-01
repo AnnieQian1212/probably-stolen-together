@@ -30,6 +30,9 @@ namespace ProbablyStolenTogether.Sync
         /// <summary>主机：客机刚载入快照，下一轮全部重发。</summary>
         public static void OnRemoteWorldReady() => Sent.Clear();
 
+        /// <summary>主机刚执行了客机的请求（用了物品、兑奖……）：下一次检查马上做（不等 0.5 秒）。</summary>
+        public static void Poke() => _next = 0f;
+
         public static void Update()
         {
             if (!CoopWorld.HostActive) return;

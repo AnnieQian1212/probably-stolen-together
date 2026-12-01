@@ -82,27 +82,5 @@ namespace ProbablyStolenTogether.Sync
             return r.Screen == Screen && (Screen != ScreenKind.Outside || r.ScreenDetail == Detail);
         }
 
-        public static string DescribeRemote()
-        {
-            var r = CoopSession.Remote;
-            if (r == null) return "";
-            return Describe(r.Screen, r.ScreenDetail);
-        }
-
-        public static string Describe(ScreenKind s, string detail)
-        {
-            switch (s)
-            {
-                case ScreenKind.MainMenu: return L.T("place_menu");
-                case ScreenKind.Loading: return L.T("place_loading");
-                case ScreenKind.Store: return L.T("place_shop");
-                case ScreenKind.Map: return L.T("place_map");
-                case ScreenKind.Outside: return string.IsNullOrEmpty(detail) ? L.T("place_outside") : detail;
-                case ScreenKind.Shooting: return L.T("place_shooting");
-                case ScreenKind.Magnifying: return L.T("place_magnifying");
-                case ScreenKind.EndOfDay: return L.T("place_end_of_day");
-                default: return "?";
-            }
-        }
     }
 }

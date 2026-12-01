@@ -43,6 +43,9 @@ namespace ProbablyStolenTogether.Sync
 
         internal static void OnRemoteWorldReady() { _lastHash = 0; _lastSeq = -1; }
 
+        /// <summary>主机刚执行了客机的请求：下一次检查马上做（不等 0.2 秒）。</summary>
+        internal static void Poke() => _next = 0f;
+
         internal static void HostUpdate(int customerSeq)
         {
             float now = Time.unscaledTime;

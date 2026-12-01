@@ -30,7 +30,6 @@ namespace ProbablyStolenTogether.Sync
         private static int _askedVoteId;      // 客机：最近一次问过本机的投票（结果出来时，被拒绝 = 本机自己拒绝或没回答）
         private static CustomUIWindow _window;
 
-        public static bool HostHasVote => _hostVote != null;
 
         public static void Init()
         {

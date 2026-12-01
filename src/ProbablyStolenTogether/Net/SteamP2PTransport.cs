@@ -65,9 +65,6 @@ namespace ProbablyStolenTogether.Net
         public event Action<int, string> PeerDisconnected;
         public event Action<int, byte[], int, int> DataReceived;
 
-        public static ulong SteamIdOf(ITransport t, int peerId) =>
-            t is SteamP2PTransport s && s._byId.TryGetValue(peerId, out var p) ? p.SteamId.m_SteamID : 0;
-
         private void Begin()
         {
             SteamNetworking.AllowP2PPacketRelay(true);

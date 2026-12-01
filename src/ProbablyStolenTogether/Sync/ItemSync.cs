@@ -34,7 +34,7 @@ namespace ProbablyStolenTogether.Sync
         private static readonly Dictionary<int, GameItem> Parked = new Dictionary<int, GameItem>();
         private static readonly HashSet<int> Requested = new HashSet<int>();
         private static readonly List<int> RequestQueue = new List<int>();
-        private static float _nextOrphanCheck, _nextRequestFlush;
+        private static float _nextOrphanCheck;
         private static float _lastItemMsgAt;
 
         /// <summary>客机：物品同步此刻是否"安静"（没有等待删除或移动的物品、没有排队的请求、最近 1.5 秒没收到物品消息）。校验值只在安静时比较才有意义。</summary>
@@ -93,6 +93,11 @@ namespace ProbablyStolenTogether.Sync
 
         private static void HostUpdate()
         {
+            if (DirtyInvs.Count > 0)
+            {
+                try { FlushDirty(); }
+                catch (Exception e) { CoopLog.Error("发送变了的格子出错: " + e); }
+            }
             float now = Time.unscaledTime;
             if (now < _nextSweep) return;
             _nextSweep = now + SweepInterval;
@@ -150,6 +155,94 @@ namespace ProbablyStolenTogether.Sync
             }
             foreach (int id in SentItemHash.Keys.ToList())
                 if (!seenIds.Contains(id)) SentItemHash.Remove(id);
+        }
+
+        // ───── 快速通道：知道哪几个格子变了（挪东西、执行客机请求），当帧只发这几个格子，不等全店扫描 ─────
+        // 全店扫描要遍历约 1250 件物品，所以以前挪东西后最少等 0.05～0.15 秒、平时 0.4 秒才发。定时的全店扫描保留做兜底
+
+        private static readonly HashSet<GameInventory> DirtyInvs = new HashSet<GameInventory>();
+
+        internal static void MarkDirty(GameInventory inv)
+        {
+            if (inv != null && CoopWorld.HostActive) DirtyInvs.Add(inv);
+        }
+
+        /// <summary>主机：这件物品所在的格子和它自己的格子都算变了。</summary>
+        internal static void MarkDirty(GameItem item)
+        {
+            if (item == null || !CoopWorld.HostActive) return;
+            MarkDirty(item.parentInventory);
+            foreach (var inv in CoopWorld.ContentsOf(item)) MarkDirty(inv);
+        }
+
+        private static readonly List<GameInventory> FlushList = new List<GameInventory>();
+
+        private static void FlushDirty()
+        {
+            FlushList.Clear();
+            FlushList.AddRange(DirtyInvs);
+            DirtyInvs.Clear();
+            foreach (var inv in FlushList)
+            {
+                var r = CoopWorld.RefOf(inv);
+                if (!r.IsValid) continue;
+                List<GameItem> items;
+                try { items = inv.childItems; } catch { continue; }
+                var list = new List<ItemSlot>(items.Count);
+                foreach (var item in items)
+                {
+                    if (item == null) continue;
+                    CoopWorld.ReadPos(item, out int x, out int y, out int o, out bool f);
+                    uint h = StateHash(item);
+                    list.Add(new ItemSlot { UniqueId = item.uniqueId, X = (short)x, Y = (short)y, Orientation = (byte)o, Flipped = f, Count = item.unitCount, StateHash = h, Identifier = item.identifier });
+                    if (SentItemHash.TryGetValue(item.uniqueId, out uint sent) && sent == h) continue;
+                    bool isNew = !SentItemHash.ContainsKey(item.uniqueId);
+                    if (isNew) { SendItem(item); MarkSentRecursive(item); }
+                    else { SentItemHash[item.uniqueId] = h; SendItemState(item); }
+                }
+                uint ih = InvHash(list);
+                if (SentInvHash.TryGetValue(r, out uint sentInv) && sentInv == ih) continue;
+                SentInvHash[r] = ih;
+                CoopSession.Send(new InvStateMsg { Inv = r, Items = list }, Delivery.Reliable);
+            }
+        }
+
+        /// <summary>整件发过去的物品连同里面的东西都记成已发（免得全店扫描时再单独发一遍）。</summary>
+        private static void MarkSentRecursive(GameItem item, int depth = 0)
+        {
+            if (item == null || depth > 8) return;
+            SentItemHash[item.uniqueId] = StateHash(item);
+            foreach (var inv in CoopWorld.ContentsOf(item))
+            {
+                List<GameItem> kids;
+                try { kids = inv.childItems; } catch { continue; }
+                foreach (var k in kids) MarkSentRecursive(k, depth + 1);
+            }
+        }
+
+        /// <summary>主机执行客机请求前：记下请求涉及的物品现在在哪些格子（执行后它们可能被挪走、用掉）。</summary>
+        internal static List<GameInventory> TouchedBy(RequestMsg req)
+        {
+            var list = new List<GameInventory>();
+            foreach (int id in new[] { req.A, req.B })
+            {
+                if (id <= 0) continue;
+                var it = CoopWorld.FindItem(id);
+                if (it == null) continue;
+                if (it.parentInventory != null) list.Add(it.parentInventory);
+                list.AddRange(CoopWorld.ContentsOf(it));
+            }
+            return list;
+        }
+
+        /// <summary>主机执行完客机请求：执行前、执行后涉及的格子都当帧发。</summary>
+        internal static void AfterClientRequest(RequestMsg req, List<GameInventory> before)
+        {
+            if (!CoopWorld.HostActive) return;
+            foreach (var inv in before) MarkDirty(inv);
+            foreach (var inv in TouchedBy(req)) MarkDirty(inv);
+            if (req.Kind == RequestKind.MoveItem || req.Kind == RequestKind.AutoPlace || req.Kind == RequestKind.GroupPlace || req.Kind == RequestKind.SortInv)
+                MarkDirty(CoopWorld.Resolve(new InvRef((byte)req.B, req.C)));
         }
 
         private static bool HasAncestorIn(GameItem item, HashSet<int> ids)
@@ -549,12 +642,13 @@ namespace ProbablyStolenTogether.Sync
         private static void ClientUpdate()
         {
             float now = Time.unscaledTime;
-            if (now >= _nextRequestFlush && RequestQueue.Count > 0)
+            // 同一帧里要的合成一条，当帧就发（以前攒 0.05 秒）
+            if (RequestQueue.Count > 0)
             {
-                _nextRequestFlush = now + 0.05f;
                 CoopSession.Send(new ItemRequestMsg { Ids = new List<int>(RequestQueue) }, Delivery.Reliable);
                 RequestQueue.Clear();
             }
+            ExpirePredictions(now);
             if (now >= _nextOrphanCheck)
             {
                 _nextOrphanCheck = now + 0.5f;
@@ -597,7 +691,11 @@ namespace ProbablyStolenTogether.Sync
                         RequestItem(slot.UniqueId);
                         continue;
                     }
-                    if (Parked.Remove(slot.UniqueId) || NeedsMove(item, inv, slot)) MoveLocal(item, inv, slot);
+                    bool needsMove = NeedsMove(item, inv, slot);
+                    // 客机刚预先挪过、主机的确认还没到：这条可能是主机执行请求之前发的旧状态，先不拉回去（过时限后再按主机的放）
+                    if (needsMove && IsPredicted(slot.UniqueId) && !Parked.ContainsKey(slot.UniqueId)) needsMove = false;
+                    else if (!needsMove) Predicted.Remove(slot.UniqueId);
+                    if (Parked.Remove(slot.UniqueId) || needsMove) MoveLocal(item, inv, slot);
                     if (item.unitCount != slot.Count)
                     {
                         item.unitCount = slot.Count;
@@ -612,7 +710,7 @@ namespace ProbablyStolenTogether.Sync
             try { current = inv.childItems; } catch { current = new List<GameItem>(); }
             foreach (var item in current)
             {
-                if (item == null || listed.Contains(item.uniqueId)) continue;
+                if (item == null || listed.Contains(item.uniqueId) || IsPredicted(item.uniqueId)) continue;
                 if (!Orphans.ContainsKey(item.uniqueId)) Orphans[item.uniqueId] = now;
                 if (HostLocations.TryGetValue(item.uniqueId, out var loc) && loc.Inv.Equals(m.Inv)) HostLocations.Remove(item.uniqueId);
             }
@@ -1002,6 +1100,77 @@ namespace ProbablyStolenTogether.Sync
             try { AudioManager.Instance?.TryPlayOne(tool.soundUse); } catch { }
         }
 
+        // ───── 客机预先执行（只对普通格子里挪整件东西） ─────
+
+        private const float PredictWindow = 1.5f;
+        private static readonly Dictionary<int, float> Predicted = new Dictionary<int, float>();
+        private static readonly List<int> PredictExpired = new List<int>();
+
+        /// <summary>
+        /// 这次移动能不能先在本地做：整件移动；来源和目标都是同步的格子；格子和物品都没有"放进/拿出时"的钩子
+        /// （机器、垃圾桶、下水口这类放进去会有效果的格子仍然等主机）；后柜台的钩子在客机上只刷新界面，算普通格子。
+        /// </summary>
+        internal static bool CanPredict(GameItem item, GameInventory target, int amount)
+        {
+            if (item == null || target == null || amount < item.unitCount) return false;
+            var from = item.parentInventory;
+            var rt = CoopWorld.RefOf(target);
+            var rf = CoopWorld.RefOf(from);
+            if (!rt.IsValid || !rf.IsValid) return false;
+            if (!PlainKind(rt.Kind) || !PlainKind(rf.Kind)) return false;
+            if (!HostLocations.ContainsKey(item.uniqueId)) return false;
+            if (item.onSlotAddItemFunc != null || item.onSlotRemoveItemFunc != null) return false;
+            return NoHooks(target) && NoHooks(from);
+        }
+
+        private static bool PlainKind(byte kind)
+        {
+            switch (kind)
+            {
+                case CoopWorld.InvTrash: case CoopWorld.InvSold: case CoopWorld.InvHireling: case CoopWorld.InvVendingMachine:
+                case CoopWorld.InvVendingFountain: case CoopWorld.InvCassette: case CoopWorld.InvDrain: case CoopWorld.InvFaucet:
+                case CoopWorld.InvTrashcan:
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool NoHooks(GameInventory inv)
+        {
+            if (inv == null) return false;
+            if (ReferenceEquals(inv, EmporiumEntry.Instance?.backInvinvElement)) return true;
+            return inv.onSlotAddItemFunc == null && inv.onSlotAddItemEndFunc == null && inv.onSlotAddItemLateFunc == null
+                && inv.onSlotRemoveItemFunc == null && inv.onSlotRemoveItemEndFunc == null && inv.onSlotRemoveItemLateFunc == null;
+        }
+
+        internal static void BeginPredict(GameItem item) => Predicted[item.uniqueId] = Time.unscaledTime + PredictWindow;
+
+        private static bool IsPredicted(int id) => Predicted.TryGetValue(id, out float until) && Time.unscaledTime < until;
+
+        /// <summary>预先执行过了时限：主机说的位置和本地不一样（主机拒绝了），按主机的放回去。</summary>
+        private static void ExpirePredictions(float now)
+        {
+            if (Predicted.Count == 0) return;
+            PredictExpired.Clear();
+            foreach (var kv in Predicted) if (now >= kv.Value) PredictExpired.Add(kv.Key);
+            if (PredictExpired.Count == 0) return;
+            var index = CoopWorld.BuildIndex();
+            using (CoopWorld.Apply())
+            {
+                foreach (int id in PredictExpired)
+                {
+                    Predicted.Remove(id);
+                    if (!index.TryGetValue(id, out var item) || !HostLocations.TryGetValue(id, out var loc)) continue;
+                    var inv = CoopWorld.Resolve(loc.Inv, index);
+                    if (inv != null && NeedsMove(item, inv, loc.Slot))
+                    {
+                        CoopLog.Info($"主机没有照客机预先挪的放 {item.identifier}#{id}，放回主机的位置");
+                        MoveLocal(item, inv, loc.Slot);
+                    }
+                }
+            }
+        }
+
         internal static void ClientRequestAutoPlace(GameItem item, GameInventory target, int amount)
         {
             var r = CoopWorld.RefOf(target);
@@ -1171,8 +1340,9 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(SlotMarker), nameof(SlotMarker.TryAcceptOnce))]
     internal static class Items_TryAcceptOnce
     {
-        private static bool Prefix(SlotMarker __instance, int amount, ref int __result)
+        private static bool Prefix(SlotMarker __instance, int amount, ref int __result, out bool __state)
         {
+            __state = false;
             if (!ItemSync.ClientInterceptsMoves || __instance.item == null) return true;
             int n = amount < 0 ? __instance.numTransfer : Math.Min(amount, __instance.numTransfer);
             if (__instance.targetItem != null)
@@ -1180,9 +1350,27 @@ namespace ProbablyStolenTogether.Sync
             else if (__instance.inventory != null && ItemMultiSelectHandler.current != null && ItemMultiSelectHandler.current.IsGroupDragging)
                 ItemSync.ClientRequestAutoPlace(__instance.item, __instance.inventory, n);   // 多选拖放：位置由主机找
             else if (__instance.inventory != null && __instance.itemGridShape != null)
-                ItemSync.ClientRequestMove(__instance.item, __instance.inventory, new GridShapeBuilder(__instance.item.modifiedShape).SetTransform(__instance.itemGridShape), n);
+            {
+                var shape = new GridShapeBuilder(__instance.item.modifiedShape).SetTransform(__instance.itemGridShape);
+                ItemSync.ClientRequestMove(__instance.item, __instance.inventory, shape, n);
+                // 普通格子里挪整件东西：本地先放好（点了马上有反应），主机确认后不再动；主机拒绝时过一会儿放回去
+                if (ItemSync.CanPredict(__instance.item, __instance.inventory, n))
+                {
+                    ItemSync.BeginPredict(__instance.item);
+                    CoopWorld.EnterApply();
+                    __state = true;
+                    return true;
+                }
+            }
             __result = 0;
             return false;
+        }
+
+        // 本地预先执行时进了 Apply 作用域（期间其他客机拦截放行）：不管原方法是否出错都要退出
+        private static Exception Finalizer(Exception __exception, bool __state)
+        {
+            if (__state) CoopWorld.ExitApply();
+            return __exception;
         }
     }
 
@@ -1202,6 +1390,14 @@ namespace ProbablyStolenTogether.Sync
             }
             ItemSync.ClientRequestUse(__instance, targetItem);
             return false;
+        }
+
+        // 主机自己把物品用在物品上（刀、螺丝刀……）：两件所在的格子当帧发给客机
+        private static void Postfix(GameItem __instance, GameItem targetItem, bool __runOriginal)
+        {
+            if (!__runOriginal || !CoopSession.IsHost || CoopWorld.Applying) return;
+            ItemSync.MarkDirty(__instance);
+            ItemSync.MarkDirty(targetItem);
         }
     }
 
@@ -1229,26 +1425,41 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(GameGridInventory), nameof(GameGridInventory.UncheckedAccept))]
     internal static class Items_GridUncheckedAccept
     {
-        private static bool Prefix(GameGridInventory __instance, GameItem item, ref bool __result)
+        private static bool Prefix(GameGridInventory __instance, GameItem item, ref bool __result, out GameInventory __state)
         {
-            ItemSync.SweepSoon();
+            __state = item?.parentInventory;
             if (!ItemSync.ClientInterceptsMoves || item == null) return true;
             ItemSync.ClientRequestMove(item, __instance, new GridShapeBuilder(item.modifiedShape), item.unitCount);
             __result = false;
             return false;
+        }
+
+        // 主机：来源和目标格子当帧发给客机
+        private static void Postfix(GameGridInventory __instance, GameInventory __state, bool __runOriginal)
+        {
+            if (!__runOriginal || !CoopSession.IsHost) return;
+            ItemSync.MarkDirty(__instance);
+            ItemSync.MarkDirty(__state);
         }
     }
 
     [HarmonyPatch(typeof(GameSlotInventory), nameof(GameSlotInventory.UncheckedAccept))]
     internal static class Items_SlotUncheckedAccept
     {
-        private static bool Prefix(GameSlotInventory __instance, GameItem item, ref bool __result)
+        private static bool Prefix(GameSlotInventory __instance, GameItem item, ref bool __result, out GameInventory __state)
         {
-            ItemSync.SweepSoon();
+            __state = item?.parentInventory;
             if (!ItemSync.ClientInterceptsMoves || item == null) return true;
             ItemSync.ClientRequestMove(item, __instance, new GridShapeBuilder(item.modifiedShape), item.unitCount);
             __result = false;
             return false;
+        }
+
+        private static void Postfix(GameSlotInventory __instance, GameInventory __state, bool __runOriginal)
+        {
+            if (!__runOriginal || !CoopSession.IsHost) return;
+            ItemSync.MarkDirty(__instance);
+            ItemSync.MarkDirty(__state);
         }
     }
 

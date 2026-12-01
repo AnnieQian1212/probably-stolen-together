@@ -129,14 +129,6 @@ namespace ProbablyStolenTogether.Sync
             CoopSession.Send(new EventMsg { Kind = kind, A = a, B = b, S = s ?? "", S2 = s2 ?? "" }, Delivery.Reliable);
         }
 
-        /// <summary>客机做了一个暂不支持联机的操作：提示一下，告诉调用方要拦下。</summary>
-        public static bool BlockUnsupported(string what)
-        {
-            CoopLog.Info($"客机操作暂不支持联机，已拦下: {what}");
-            UI.Overlay.Toast(L.T("toast_host_only"), 3f);
-            return false;
-        }
-
         // ───────────── 格子引用 ─────────────
 
         // 固定格子的编号（InvRef.Kind）

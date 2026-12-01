@@ -62,7 +62,6 @@ namespace ProbablyStolenTogether.Sync
                     MirrorRemoteWindow(w.ItemId, w.Open);
                 }
                 else if (!string.IsNullOrEmpty(w.Label)) { if (w.Open) RemotePanels.Add(w.Label); else RemotePanels.Remove(w.Label); }
-                TrackOrder(w.Label, w.Open);
             });
             CoopSession.On(MsgType.WindowMove, m => ApplyRemoteMove((WindowMoveMsg)m));
             CoopSession.On(MsgType.WindowTab, m => ApplyRemoteTab((WindowTabMsg)m));
@@ -73,19 +72,6 @@ namespace ProbablyStolenTogether.Sync
             });
             CoopSession.RemoteLeft += _ => ClearAll();
             CoopSession.Connected += ClearAll;
-        }
-
-        // 对方最近打开的窗口（物品窗口或电话这类界面），用于光标旁的"在看 xxx"
-        private static readonly List<string> RemoteOpenOrder = new List<string>();
-
-        /// <summary>对方最近打开、还没关的窗口名字；没有时返回 null。</summary>
-        public static string RemoteLatestOpenLabel() => RemoteOpenOrder.Count > 0 ? RemoteOpenOrder[RemoteOpenOrder.Count - 1] : null;
-
-        private static void TrackOrder(string label, bool open)
-        {
-            if (string.IsNullOrEmpty(label)) return;
-            RemoteOpenOrder.Remove(label);
-            if (open) RemoteOpenOrder.Add(label);
         }
 
         public static void OnRemoteWorldReady()
@@ -100,7 +86,6 @@ namespace ProbablyStolenTogether.Sync
         {
             RemoteItemWindows.Clear();
             RemotePanels.Clear();
-            RemoteOpenOrder.Clear();
             LocalOpen.Clear();
             WindowItems.Clear();
             _paperItem = null;

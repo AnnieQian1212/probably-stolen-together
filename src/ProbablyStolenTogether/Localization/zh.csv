@@ -104,14 +104,6 @@ reject_mod_list,两边的 mod 列表不同
 reject_timeout,握手超时
 
 # ── 对方所在的画面（接在"在"后面）──
-place_menu,主菜单
-place_loading,加载中
-place_shop,店里
-place_map,地图
-place_outside,外面
-place_shooting,射击模式
-place_magnifying,放大镜看顾客
-place_end_of_day,结算平板
 
 # ── 左上角状态条 ──
 hud_hosting,等待 P2 加入…
@@ -226,7 +218,6 @@ wait_reconnecting,等待重连
 # {0} 主机的名字
 toast_host_left_menu,{0} 断开了，正在回主菜单…
 toast_join_from_menu,回到主菜单再加入
-toast_host_only,这个操作暂时只有主机能做
 # {0} 对方名字
 toast_request_rejected,{0} 那边没执行
 toast_cannot_now,现在不行

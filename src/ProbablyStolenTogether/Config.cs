@@ -25,7 +25,7 @@ namespace ProbablyStolenTogether
         public static void Init()
         {
             var cfg = ModConfig.For(ModInfo.Id);
-            CursorSendRate = cfg.Define("cursor_rate", 20, Section, () => L.T("cfg_cursor_rate"), 5, 60);
+            CursorSendRate = cfg.Define("cursor_rate", 30, Section, () => L.T("cfg_cursor_rate"), 5, 60);
             // 默认打开（用户 2026-11-27）
             SyncWindows = cfg.Define("sync_windows", true, Section, () => L.T("cfg_sync_windows"));
             // 游戏自己用了 F2、F9

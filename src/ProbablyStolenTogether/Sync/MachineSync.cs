@@ -115,6 +115,13 @@ namespace ProbablyStolenTogether.Sync
         private static readonly Dictionary<object, Located> Cache = new Dictionary<object, Located>();
 
         /// <summary>客机：这个控件属于哪台机器、是第几个。找不到（不在任何机器窗口里，或者是磁带机）返回 false。</summary>
+        /// <summary>主机自己用了机器上的控件：这台机器的状态和格子当帧发给客机。</summary>
+        internal static void HostLocalWidgetUsed(object widget)
+        {
+            if (!CoopSession.IsHost || !CoopWorld.HostActive || CoopWorld.Applying) return;
+            if (Locate(widget, out var at)) ItemSync.MarkDirty(CoopWorld.FindItem(at.MachineId));
+        }
+
         private static bool Locate(object widget, out Located where)
         {
             if (Cache.TryGetValue(widget, out where))
@@ -328,7 +335,6 @@ namespace ProbablyStolenTogether.Sync
             // 0.2.0（见 ItemUse）
             ScanOp = 4,            // 扫描仪/试纸的匹配、质问：C=ItemUse.ScanOp
             LabelSet = 5,          // 红标签机：C=特征序号, D=下拉序号（-1=重复上次）, S=类别\u0001成色 id
-            ScratchOpen = 6,       // 保留
             ScratchStart = 7,      // 刮刮乐第一下刮
             ScratchSlot = 8,       // 刮刮乐刮开一格：C=格（1-3）
             MindApply = 9,         // 思维重编程器换天赋：S=天赋 id
@@ -682,6 +688,7 @@ namespace ProbablyStolenTogether.Sync
         {
             MachineSync.RestoreButton(__instance, __state);
             if (CoopSession.IsHost && CoopWorld.HostActive && !CoopWorld.Applying) MachineSync.EndSoundCapture();
+            MachineSync.HostLocalWidgetUsed(__instance);
         }
     }
 
@@ -776,15 +783,21 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(GameItem), nameof(GameItem.ActivateSlotItem))]
     internal static class Machine_Activate
     {
-        private static bool Prefix(GameItem __instance)
+        private static bool Prefix(GameItem __instance, out GameInventory __state)
         {
+            __state = __instance?.parentInventory;
             if (MachineSync.ClientActivate(__instance)) return false;
             // 留在本地执行：记下是哪件（化学补给箱的确认框要用）
             if (ItemUse.ClientIntercepts) ItemUse.ClientActivating = __instance;
             return true;
         }
 
-        private static void Postfix() => ItemUse.ClientActivating = null;
+        private static void Postfix(GameItem __instance, GameInventory __state, bool __runOriginal)
+        {
+            ItemUse.ClientActivating = null;
+            // 主机自己用了物品：物品原来所在的格子（物品可能已经用掉了）和它自己当帧发给客机
+            if (__runOriginal && CoopSession.IsHost && !CoopWorld.Applying) { ItemSync.MarkDirty(__state); ItemSync.MarkDirty(__instance); }
+        }
     }
 
     // 葡萄酒瓶开始发酵（本机检查通过后）：由主机做（会用掉原料、关掉窗口）
@@ -854,5 +867,10 @@ namespace ProbablyStolenTogether.Sync
     internal static class Machine_Toggle
     {
         private static bool Prefix(GameItem __instance) => !MachineSync.ClientToggle(__instance);
+
+        private static void Postfix(GameItem __instance, bool __runOriginal)
+        {
+            if (__runOriginal && CoopSession.IsHost && !CoopWorld.Applying) ItemSync.MarkDirty(__instance);
+        }
     }
 }

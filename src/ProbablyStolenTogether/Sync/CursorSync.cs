@@ -10,7 +10,8 @@ namespace ProbablyStolenTogether.Sync
     /// </summary>
     internal static class CursorSync
     {
-        private const float InterpDelay = 0.1f;
+        // 对方光标的显示延后多少（用来插值平滑）：按发送频率算，约 1.6 个发送间隔（30 次/秒时约 0.05 秒，以前固定 0.1 秒）
+        private static float InterpDelay => Mathf.Clamp(1.6f / Mathf.Clamp(Config.CursorSendRate.Value, 5, 60), 0.035f, 0.12f);
         private const int MaxSamples = 32;
 
         private struct Sample

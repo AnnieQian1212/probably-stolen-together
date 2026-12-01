@@ -152,6 +152,7 @@ namespace ProbablyStolenTogether.Debugging
                         case "extras": yield return Extras(); break;
                         case "v020": yield return V020Tests(); break;
                         case "v020more": yield return V020MoreTests(); break;
+                        case "latency": yield return LatencyTest(); break;
                         case "gameover": yield return GameOverTest(); break;
                         default: Log("不认识的步骤 " + step); break;
                     }
@@ -237,6 +238,7 @@ namespace ProbablyStolenTogether.Debugging
                 // ── 0.2.0：使用物品交给主机、健康和声望同步、放大镜界面在客机、送走顾客按钮 ──
                 yield return V020Tests();
                 yield return V020MoreTests();
+                yield return LatencyTest();
 
                 // ── 关店投票（客机发起，主机自动同意） ──
                 // 店里有不能送走的顾客（例如安全检查员）时游戏本身不让关店：先由主机把顾客都打发走
@@ -535,6 +537,65 @@ namespace ProbablyStolenTogether.Debugging
                 yield return Converge("兑换食品券后两边一致", 15f);
             }
             else Log("造不出食品券，跳过兑换");
+        }
+
+        /// <summary>
+        /// 操作延迟：客机挪东西本机马上到位（预先执行）、主机跟着挪；主机挪东西客机多快看到。
+        /// 用时写进结果（含网络往返，测试时本机两个窗口走 Steam 中继，往返见左上角）。
+        /// </summary>
+        private static IEnumerator LatencyTest()
+        {
+            Log($"── 操作延迟（当前往返 {CoopSession.PingMs} ms） ──");
+            var a = SpawnOwned("bandage_item");
+            var b = SpawnOwned("bandage_item");
+            Record("主机造两卷绷带（测试用）", a != null && b != null, "");
+            if (a == null || b == null) yield break;
+            yield return Delay(2.5f);
+
+            // 客机挪：本机马上到位，主机跟着挪
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            yield return ClientDo("predmove", a.uniqueId.ToString());
+            var t = (LastReply?.S2 ?? "").Split(',');
+            if (t.Length == 3 && int.TryParse(t[0], out int tx) && int.TryParse(t[1], out int ty))
+            {
+                Record("客机挪东西：本机马上就到了新位置（不等主机）", t[2] == "instant", LastReply?.S2);
+                yield return Wait(() => { CoopWorld.ReadPos(a, out int x, out int y, out _, out _); return x == tx && y == ty; }, 5f);
+                CoopWorld.ReadPos(a, out int ax, out int ay, out _, out _);
+                Record("客机挪东西：主机跟着挪到同一个位置", ax == tx && ay == ty, $"从发命令到主机挪好 {sw.ElapsedMilliseconds} ms（含发命令的单程）");
+                yield return Delay(1.5f);
+                yield return ClientDo("pos", a.uniqueId.ToString());
+                Record("主机确认后客机没有被拉回旧位置", LastReply?.S2 == $"{tx},{ty}", $"客机 {LastReply?.S2} / 主机 {ax},{ay}");
+            }
+            else Record("客机挪东西：本机马上就到了新位置（不等主机）", false, LastReply?.S2 ?? "(客机没回复)");
+
+            // 主机挪：客机多快看到
+            var inv = b.parentInventory;
+            CoopWorld.ReadPos(b, out int bx, out int by, out int bo, out bool bf);
+            SlotMarker marker = null;
+            int nx = -1, ny = -1;
+            for (int yy = 0; yy < 12 && marker == null; yy++)
+                for (int xx = 0; xx < 16; xx++)
+                {
+                    if (Math.Abs(xx - bx) < 2 && Math.Abs(yy - by) < 2) continue;
+                    var shape = new GridShapeBuilder(b.modifiedShape).SetTransform(xx, yy, bf, bo).Build();
+                    var m = inv.TryInventorySlot(b, b.unitCount, shape, null);
+                    if (m != null && m.IsValid()) { marker = m; nx = xx; ny = yy; break; }
+                }
+            if (marker != null)
+            {
+                var sw2 = System.Diagnostics.Stopwatch.StartNew();
+                marker.TryAcceptOnce(b.unitCount);
+                string seen = "";
+                for (int i = 0; i < 20; i++)
+                {
+                    yield return ClientDo("pos", b.uniqueId.ToString());
+                    seen = LastReply?.S2 ?? "";
+                    if (seen == $"{nx},{ny}") break;
+                }
+                Record("主机挪东西：客机看到了", seen == $"{nx},{ny}", $"{sw2.ElapsedMilliseconds} ms 内看到（含一次查询往返）");
+            }
+            foreach (var it in new[] { a, b }) { try { it.Destroy(); } catch { } }
+            yield return Converge("操作延迟测试后两边一致", 15f);
         }
 
         private static IEnumerator GameOverTest()
@@ -1815,6 +1876,37 @@ namespace ProbablyStolenTogether.Debugging
                         }
                     case "redeemstamps": CommissaryUIManager.Instance?.OnRedeemAllButtonClick(); break;
                     case "where": extra = MapUIManager.Instance?.Current?.Id ?? "-"; break;
+                    case "pos":
+                        {
+                            var it = CoopWorld.FindItem(int.Parse(arg));
+                            if (it == null) { extra = "none"; break; }
+                            CoopWorld.ReadPos(it, out int px, out int py, out _, out _);
+                            extra = px + "," + py;
+                            break;
+                        }
+                    case "predmove":
+                        {
+                            // 像玩家拖动一样：在同一个格子里找个空位，走游戏的 TryAcceptOnce（会被补丁变成请求 + 本地预先执行）
+                            var it = CoopWorld.FindItem(int.Parse(arg));
+                            var inv = it?.parentInventory;
+                            if (it == null || inv == null) { extra = "none"; break; }
+                            CoopWorld.ReadPos(it, out int x0, out int y0, out int o0, out bool f0);
+                            SlotMarker mk = null;
+                            int tx = -1, ty = -1;
+                            for (int yy = 0; yy < 12 && mk == null; yy++)
+                                for (int xx = 0; xx < 16; xx++)
+                                {
+                                    if (Math.Abs(xx - x0) < 2 && Math.Abs(yy - y0) < 2) continue;
+                                    var shape = new GridShapeBuilder(it.modifiedShape).SetTransform(xx, yy, f0, o0).Build();
+                                    var m = inv.TryInventorySlot(it, it.unitCount, shape, null);
+                                    if (m != null && m.IsValid()) { mk = m; tx = xx; ty = yy; break; }
+                                }
+                            if (mk == null) { extra = "no-space"; break; }
+                            mk.TryAcceptOnce(it.unitCount);
+                            CoopWorld.ReadPos(it, out int x1, out int y1, out _, out _);
+                            extra = $"{tx},{ty}," + (x1 == tx && y1 == ty ? "instant" : "waiting");
+                            break;
+                        }
                     case "leaveworld":
                         CoopWorld.LeaveHostWorld();
                         extra = "clientworld=" + CoopWorld.IsClientWorld;
