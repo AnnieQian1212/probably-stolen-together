@@ -377,13 +377,14 @@ namespace ProbablyStolenTogether.Sync
 
         public enum FeatureOp { Expose = 1, Discover = 2, SetExposed = 3, SetNotExposed = 4 }
 
-        internal static bool ClientFeatureOp(ItemFeature f, FeatureOp op)
+        internal static bool ClientFeatureOp(ItemFeature f, FeatureOp op, int flags = 0)
         {
             if (!(CoopWorld.ClientActive && !CoopWorld.Applying) || f == null) return true;
             var item = CoopWorld.FindItem(f.parentItemUniqueId);
             int index = item?.itemFeatures?.IndexOf(f) ?? -1;
             if (item == null || index < 0) return true; // 不在店里的物品（例如顾客临时生成的）：让它本地执行
-            CoopWorld.SendRequest(RequestKind.Feature, a: item.uniqueId, b: (int)op, c: index);
+            // D = 揭穿的参数（1=lowkey 不播胜利音乐，2=playBad 播被骗音效）；S = 特征 id，主机用来核对序号
+            CoopWorld.SendRequest(RequestKind.Feature, a: item.uniqueId, b: (int)op, c: index, d: flags, s: f.identifier ?? "");
             if (op == FeatureOp.Discover) MarkAppraised(item.uniqueId, CoopWorld.LocalPlayer, broadcast: true);
             return false;
         }
@@ -391,13 +392,17 @@ namespace ProbablyStolenTogether.Sync
         internal static void HostFeatureRequest(RequestMsg req)
         {
             var item = CoopWorld.FindItem(req.A);
-            if (item?.itemFeatures == null || req.C < 0 || req.C >= item.itemFeatures.Count) return;
-            var f = item.itemFeatures[req.C];
+            if (item?.itemFeatures == null) return;
+            ItemFeature f = req.C >= 0 && req.C < item.itemFeatures.Count ? item.itemFeatures[req.C] : null;
+            // 序号可能错位（例如一边临时加了特征）：按特征 id 再找一次
+            if (!string.IsNullOrEmpty(req.S) && (f == null || f.identifier != req.S))
+                f = item.itemFeatures.FirstOrDefault(x => x != null && x.identifier == req.S) ?? f;
+            if (f == null) return;
             using (CoopWorld.Apply())
             {
                 switch ((FeatureOp)req.B)
                 {
-                    case FeatureOp.Expose: f.ExposeFeature(); break;
+                    case FeatureOp.Expose: f.ExposeFeature(lowkey: (req.D & 1) != 0, playBad: (req.D & 2) != 0); break;
                     case FeatureOp.Discover: f.DiscoverFeature(); MarkAppraised(item.uniqueId, 2, broadcast: false); break;
                     case FeatureOp.SetExposed: f.SetExposed(true); break;
                     case FeatureOp.SetNotExposed: f.SetExposed(false); break;
@@ -495,7 +500,8 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(ItemFeature), nameof(ItemFeature.ExposeFeature))]
     internal static class Feat_Expose
     {
-        private static bool Prefix(ItemFeature __instance) => WindowSync.ClientFeatureOp(__instance, WindowSync.FeatureOp.Expose);
+        private static bool Prefix(ItemFeature __instance, bool lowkey, bool playBad) =>
+            WindowSync.ClientFeatureOp(__instance, WindowSync.FeatureOp.Expose, (lowkey ? 1 : 0) | (playBad ? 2 : 0));
     }
 
     [HarmonyPatch(typeof(ItemFeature), nameof(ItemFeature.DiscoverFeature))]

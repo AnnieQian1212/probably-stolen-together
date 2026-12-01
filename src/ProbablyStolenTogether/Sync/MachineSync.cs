@@ -268,15 +268,31 @@ namespace ProbablyStolenTogether.Sync
 
         // ───────────── 主机：照着做 ─────────────
 
-        internal enum ItemActionKind { Activate = 1, StartFermentation = 2, SetTag = 3 }
+        internal enum ItemActionKind
+        {
+            Activate = 1, StartFermentation = 2, SetTag = 3,
+            // 0.2.0（见 ItemUse）
+            ScanOp = 4,            // 扫描仪/试纸的匹配、质问：C=ItemUse.ScanOp
+            LabelSet = 5,          // 红标签机：C=特征序号, D=下拉序号（-1=重复上次）, S=类别\u0001成色 id
+            ScratchOpen = 6,       // 保留
+            ScratchStart = 7,      // 刮刮乐第一下刮
+            ScratchSlot = 8,       // 刮刮乐刮开一格：C=格（1-3）
+            MindApply = 9,         // 思维重编程器换天赋：S=天赋 id
+            HopperRun = 10,        // 入料斗"立即转移"
+            OutletRun = 11,        // 出料斗"立即转移"
+            UnloadAll = 12,        // 右键"全部取出"：C=1 跳过固定的
+            AppraisalEstimate = 13,// 鉴定服务估价：C=价格
+        }
 
-        /// <summary>"使用"这件物品会改游戏状态、必须由主机做的（交易增幅器、葡萄酒瓶倒空/喝掉）。只打开界面的（纸张、储物协调器、料斗）照常在本机。</summary>
-        internal static bool ActivateOnHost(GameItem item) => item != null && (item.identifier == "deal_maker" || item.identifier == "wine_bottle");
+        /// <summary>"使用"这件物品是否交给主机（0.2.0 起默认交给主机，只打开本机界面的留在本地，见 ItemUse.ActivateOnHost）。</summary>
+        internal static bool ActivateOnHost(GameItem item) => ItemUse.ActivateOnHost(item);
 
         internal static bool ClientActivate(GameItem item)
         {
             if (!Intercepts || !ActivateOnHost(item)) return false;
             CoopWorld.SendRequest(RequestKind.ItemAction, a: item.uniqueId, b: (int)ItemActionKind.Activate);
+            // 本机先播一下使用的声音（原版激活最后也是播这个），结果等主机的同步
+            try { AudioManager.Instance?.TryPlayOne(item.soundActivate); } catch { }
             return true;
         }
 
@@ -301,6 +317,8 @@ namespace ProbablyStolenTogether.Sync
             switch (tag)
             {
                 case "PINNED_TAG": case "LAMP_TARGET_TAG": case "CURRENT_BOOK_PAGE": case "OPENED_TAG": return true;
+                // 工具在客机本地用时改的：蓝标签机的自定义名字、X 光扫过的补给箱、AquaScan 上次扫描结果
+                case "CUSTOM_NAME_TAG": case "LOOT_CRATE_SCANNED_TAG": case "LAST_SCAN_RESULT_TAG": return true;
             }
             return false;
         }
@@ -360,9 +378,17 @@ namespace ProbablyStolenTogether.Sync
                     {
                         switch ((ItemActionKind)req.B)
                         {
-                            case ItemActionKind.Activate: if (it.MayActivateSlotItem()) it.ActivateSlotItem(); break;
+                            case ItemActionKind.Activate:
+                                if (!it.MayActivateSlotItem() || !it.CanActivateSlotItem()) { CoopLog.Info($"P2 激活 {it.identifier} 被拒绝（主机这边不能用）"); break; }
+                                ItemUse.HostConfirmedActivate = req.C == 1;
+                                try { it.ActivateSlotItem(); }
+                                finally { ItemUse.HostConfirmedActivate = false; }
+                                break;
                             case ItemActionKind.StartFermentation: WineHelper.StartFermentation(it); break;
                             case ItemActionKind.SetTag: HostSetTag(it, req.S ?? ""); break;
+                            default:
+                                if (!ItemUse.HostAction(it, req)) CoopLog.Warn($"未知的物品操作 {req.B}");
+                                break;
                         }
                     }
                     ItemSync.SweepSoon();
@@ -664,11 +690,19 @@ namespace ProbablyStolenTogether.Sync
         }
     }
 
-    // "使用"物品：交易增幅器、葡萄酒瓶由主机做
+    // "使用"物品：默认由主机做，只打开本机界面的留在本地（见 ItemUse）
     [HarmonyPatch(typeof(GameItem), nameof(GameItem.ActivateSlotItem))]
     internal static class Machine_Activate
     {
-        private static bool Prefix(GameItem __instance) => !MachineSync.ClientActivate(__instance);
+        private static bool Prefix(GameItem __instance)
+        {
+            if (MachineSync.ClientActivate(__instance)) return false;
+            // 留在本地执行：记下是哪件（化学补给箱的确认框要用）
+            if (ItemUse.ClientIntercepts) ItemUse.ClientActivating = __instance;
+            return true;
+        }
+
+        private static void Postfix() => ItemUse.ClientActivating = null;
     }
 
     // 葡萄酒瓶开始发酵（本机检查通过后）：由主机做（会用掉原料、关掉窗口）
@@ -686,13 +720,13 @@ namespace ProbablyStolenTogether.Sync
     }
 
     // EnableTag / DisableTag 不经过 ModifyTag（储物舱标签名全部清空、饲料机清空时的朊病毒标记走的是 DisableTag），一起转
-    [HarmonyPatch(typeof(GameItem), nameof(GameItem.EnableTag))]
+    [HarmonyPatch(typeof(GameItem), nameof(GameItem.EnableTag), new[] { typeof(string), typeof(bool) })]
     internal static class Machine_TagEnabled
     {
         private static void Postfix(GameItem __instance, string tagName, bool __result) { if (__result) MachineSync.ClientTagChanged(__instance, tagName); }
     }
 
-    [HarmonyPatch(typeof(GameItem), nameof(GameItem.DisableTag))]
+    [HarmonyPatch(typeof(GameItem), nameof(GameItem.DisableTag), new[] { typeof(string), typeof(bool) })]
     internal static class Machine_TagDisabled
     {
         private static void Postfix(GameItem __instance, string tagName, bool __result) { if (__result) MachineSync.ClientTagChanged(__instance, tagName); }

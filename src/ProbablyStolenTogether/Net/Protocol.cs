@@ -627,6 +627,8 @@ namespace ProbablyStolenTogether.Net
         UseOnItem = 51,      // 把一个物品用在另一个物品上（刀杀/宰老鼠、手术工具掏鱼子、螺丝刀、焊枪等）：A=拿着的物品 id, B=目标物品 id
         SnapshotRetry = 63,  // 客机：快照没收全或载入失败，请主机重发
         Dismiss = 64,        // 客机点"送走顾客"：A=1 送走后叫下一位
+        AppraisalAllow = 65, // 鉴定证书窗口勾选/取消一种鉴定物品：S=类型 id, A=1 允许
+        CommissaryRedeem = 66, // 配给站兑换全部：A=1 食品券 / 2 彩票
     }
 
     public sealed class RequestMsg : IMessage
@@ -670,6 +672,7 @@ namespace ProbablyStolenTogether.Net
         GameOver = 16,       // 主机出了结局：S=结局 id（rent、arrest、reactor……）
         NotifyText = 17,     // 主机替客机执行时游戏弹的提示：S=文字, S2=颜色
         NotifyReputation = 18, // 声望变化提示：S=派系 id, A=变化量
+        ScratcherOpen = 19,  // 主机替客机激活刮刮乐、重抽完了：客机打开界面，A=物品 id
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
     }

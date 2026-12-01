@@ -1032,6 +1032,13 @@ namespace ProbablyStolenTogether.Sync
         private static bool Prefix(GameItem __instance, GameItem targetItem)
         {
             if (!ItemSync.ClientInterceptsMoves || targetItem == null) return true;
+            // 打开界面的工具（放大镜、标签机、扫描仪、分析仪、试纸）在客机本地执行，界面开在客机上；
+            // 界面里改状态的那一步另外转给主机（见 ItemUse）。以前整个交给主机，界面弹在主机屏幕上
+            if (ItemUse.TargetLocally(__instance, targetItem, out bool alsoOnHost))
+            {
+                if (alsoOnHost) CoopWorld.SendRequest(RequestKind.UseOnItem, a: __instance.uniqueId, b: targetItem.uniqueId);
+                return true;
+            }
             ItemSync.ClientRequestUse(__instance, targetItem);
             return false;
         }

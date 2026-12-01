@@ -233,6 +233,8 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.Shutter: HostShutter(2); break;
                         case RequestKind.Bell: HostBell(); break;
                         case RequestKind.Dismiss: HostDismiss(req.A != 0); break;
+                        case RequestKind.AppraisalAllow: ItemUse.HostAppraisalAllow(req.S, req.A != 0); break;
+                        case RequestKind.CommissaryRedeem: ItemUse.HostCommissaryRedeem(req.A); break;
                         case RequestKind.Report: using (CoopWorld.Apply()) StoreSecButton.Instance?.OnClick(); break;
                         case RequestKind.Shotgun: HostShotgun(req.A != 0); break;
                         case RequestKind.ShotgunFire: HostFire(); break;
@@ -283,6 +285,8 @@ namespace ProbablyStolenTogether.Sync
                     GameOverSync.ClientShow(m.S); break;
                 case EventKind.NotifyText:
                     PlayerMirror.ClientNotify(m.S, m.S2); break;
+                case EventKind.ScratcherOpen:
+                    ItemUse.ClientScratcherOpen(m.A); break;
                 case EventKind.NotifyReputation:
                     PlayerMirror.ClientNotifyReputation(m.S, m.A); break;
                 case EventKind.Shooting:
