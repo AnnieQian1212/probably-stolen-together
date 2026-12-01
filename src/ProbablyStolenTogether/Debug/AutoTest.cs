@@ -151,6 +151,7 @@ namespace ProbablyStolenTogether.Debugging
                         case "evening": yield return Evening(); break;
                         case "extras": yield return Extras(); break;
                         case "v020": yield return V020Tests(); break;
+                        case "v020more": yield return V020MoreTests(); break;
                         case "gameover": yield return GameOverTest(); break;
                         default: Log("不认识的步骤 " + step); break;
                     }
@@ -235,6 +236,7 @@ namespace ProbablyStolenTogether.Debugging
 
                 // ── 0.2.0：使用物品交给主机、健康和声望同步、放大镜界面在客机、送走顾客按钮 ──
                 yield return V020Tests();
+                yield return V020MoreTests();
 
                 // ── 关店投票（客机发起，主机自动同意） ──
                 // 店里有不能送走的顾客（例如安全检查员）时游戏本身不让关店：先由主机把顾客都打发走
@@ -261,6 +263,10 @@ namespace ProbablyStolenTogether.Debugging
 
             // ── 结局：两边都显示（放在最后，结局后不再继续玩） ──
             yield return GameOverTest();
+
+            // ── 客机离开主机世界后清干净（主机退出后客机再开新游戏不会变成"死店"）；之后客机就不在联机世界里了，放在最后 ──
+            yield return ClientDo("leaveworld");
+            Record("客机离开主机世界后单例清掉、不再算客机世界", LastReply?.S2 == "clientworld=False", LastReply?.S2 ?? "(客机没回复)");
 
             yield return Finish();
         }
@@ -335,6 +341,196 @@ namespace ProbablyStolenTogether.Debugging
             }
             else Log("现在的顾客不能送走，跳过送走按钮的测试");
             yield return Delay(2f);
+        }
+
+        /// <summary>主机在外面时客机掉线重进：客机要跟到同一个地点（由外部脚本关掉客机再重开）。</summary>
+        private static IEnumerator OutsideReconnect()
+        {
+            if (MapUIManager.Instance == null || !MapUIManager.Instance.IsOutside) yield break;
+            yield return Delay(3f);
+            Log("等待外出断线测试：请关掉客机进程");
+            yield return Wait(() => !CoopSession.IsConnected, 120f);
+            if (CoopSession.IsConnected) { Record("外出时检测到客机掉线", false, "外部脚本没有关客机"); yield break; }
+            yield return Wait(() => CoopWorld.HostActive, 240f);
+            Record("主机在外面时客机重新加入", CoopWorld.HostActive, "");
+            if (!CoopWorld.HostActive) yield break;
+            yield return Delay(6f);
+            yield return ClientDo("where");
+            string here = MapUIManager.Instance?.Current?.Id ?? "-";
+            Record("重新加入后客机跟到主机所在的地点", LastReply?.S2 == here, $"主机 {here} / 客机 {LastReply?.S2}");
+            yield return Converge("外出时重连后两边一致", 30f);
+        }
+
+        /// <summary>主机造一件属于自己的物品放进主背包（放不下就放后仓）。</summary>
+        private static GameItem SpawnOwned(string id)
+        {
+            var it = DirectoryMaster.Item(id);
+            if (it == null) return null;
+            it.EnableTag("IS_OWNED_TAG");
+            var e = EmporiumEntry.Instance;
+            if (GraphUtils.TryAcceptAll(e.invElement, it) == 0) return it;
+            if (GraphUtils.TryAcceptAll(e.backInvinvElement, it) == 0) return it;
+            try { it.Destroy(); } catch { }
+            return null;
+        }
+
+        private static string InvSig(GameInventory inv)
+        {
+            var parts = new List<string>();
+            foreach (var it in inv.childItems)
+            {
+                if (it == null) continue;
+                CoopWorld.ReadPos(it, out int x, out int y, out int o, out bool f);
+                parts.Add($"{it.uniqueId}:{x},{y},{o}");
+            }
+            parts.Sort(StringComparer.Ordinal);
+            return string.Join(";", parts);
+        }
+
+        private static IEnumerator V020MoreTests()
+        {
+            Log("── 0.2.0：刮刮乐、标签机、全部取出、整理、整组挪动、配给站兑换 ──");
+
+            // 刮刮乐：客机激活 → 主机重抽后让客机打开；刮开由主机记
+            var sc = SpawnOwned("scratcher");
+            Record("主机造一张刮刮乐（测试用）", sc != null, sc != null ? $"uid={sc.uniqueId}" : "放不下");
+            if (sc != null)
+            {
+                yield return Delay(2f);
+                yield return ClientDo("activate", sc.uniqueId.ToString());
+                yield return Delay(2f);
+                yield return ClientDo("scratcherui");
+                Record("客机激活刮刮乐：界面开在客机上", LastReply?.S2 == sc.uniqueId.ToString(), LastReply?.S2 ?? "(客机没回复)");
+                bool hostUi = ScratcherUIManager.Instance != null && ScratcherUIManager.Instance.ui != null && ScratcherUIManager.Instance.ui.activeSelf;
+                Record("主机这边没有打开刮刮乐", !hostUi, "");
+                yield return ClientDo("scratchall");
+                yield return Wait(() => !sc.IsTag("SCRATCHER_NEW_TAG") && sc.GetTagReadonly("SCRATCHER_STATE1").GetInt() == 1
+                    && sc.GetTagReadonly("SCRATCHER_STATE2").GetInt() == 1 && sc.GetTagReadonly("SCRATCHER_STATE3").GetInt() == 1, 8f);
+                Record("客机刮开三格：主机上记下了", sc.GetTagReadonly("SCRATCHER_STATE3").GetInt() == 1 && !sc.IsTag("SCRATCHER_NEW_TAG"),
+                    $"格 {sc.GetTagReadonly("SCRATCHER_STATE1").GetInt()}{sc.GetTagReadonly("SCRATCHER_STATE2").GetInt()}{sc.GetTagReadonly("SCRATCHER_STATE3").GetInt()}，新票 {sc.IsTag("SCRATCHER_NEW_TAG")}");
+                yield return ClientDo("closescratcher");
+                if (sc.IsTag("LOTTERY_IS_WINNING_TAG"))
+                {
+                    int cash = PlayerStore.Instance.playerCash;
+                    int scId = sc.uniqueId;
+                    yield return Delay(1.5f);
+                    yield return ClientDo("activate", scId.ToString());
+                    yield return Wait(() => CoopWorld.FindItem(scId) == null, 6f);
+                    Record("客机兑奖：主机加钱、票用掉", CoopWorld.FindItem(scId) == null && PlayerStore.Instance.playerCash > cash, $"钱 {cash} → {PlayerStore.Instance.playerCash}");
+                }
+                else
+                {
+                    Log("这张没中奖，跳过兑奖");
+                    try { sc.Destroy(); } catch { }
+                }
+                yield return Converge("刮刮乐之后两边一致", 15f);
+            }
+
+            // 红标签机、蓝标签机：界面开在客机，改的标签和名字主机上也改了
+            var lab = SpawnOwned("labeler");
+            var blue = SpawnOwned("labeler_blue");
+            var cig = PreBuiltItemHelper.FakeCigarette();
+            cig.EnableTag("IS_OWNED_TAG");
+            bool cigOk = GraphUtils.TryAcceptAll(EmporiumEntry.Instance.invElement, cig) == 0 || GraphUtils.TryAcceptAll(EmporiumEntry.Instance.backInvinvElement, cig) == 0;
+            Record("主机造标签机、蓝标签机和一包烟（测试用）", lab != null && blue != null && cigOk, $"标签机 {lab != null}，蓝标签机 {blue != null}，烟 {cigOk}");
+            if (lab != null && cigOk && LabelerHelper.GetEditableLabelCount(cig) > 0)
+            {
+                yield return Delay(2f);
+                yield return ClientDo("labelset", $"{lab.uniqueId},{cig.uniqueId}");
+                var p = (LastReply?.S2 ?? "").Split(':');
+                if (p.Length == 2 && int.TryParse(p[0], out int fi))
+                {
+                    yield return Wait(() => fi < cig.itemFeatures.Count && cig.itemFeatures[fi].fakeCondition?.identifier == p[1], 6f);
+                    Record("红标签机：界面开在客机，改的标签主机上也改了", fi < cig.itemFeatures.Count && cig.itemFeatures[fi].fakeCondition?.identifier == p[1],
+                        $"客机 {p[1]} / 主机 {(fi < cig.itemFeatures.Count ? cig.itemFeatures[fi].fakeCondition?.identifier : "-")}");
+                }
+                else Record("红标签机：界面开在客机，改的标签主机上也改了", false, LastReply?.S2 ?? "(客机没回复)");
+            }
+            if (blue != null && cigOk)
+            {
+                yield return Delay(1f);
+                yield return ClientDo("rename", $"{blue.uniqueId},{cig.uniqueId},测试名字");
+                yield return Wait(() => cig.IsTag("CUSTOM_NAME_TAG") && cig.GetTagReadonly("CUSTOM_NAME_TAG").GetString() == "测试名字", 6f);
+                Record("蓝标签机：客机改的名字主机上也改了", cig.IsTag("CUSTOM_NAME_TAG") && cig.GetTagReadonly("CUSTOM_NAME_TAG").GetString() == "测试名字", LastReply?.S2 ?? "");
+                yield return ClientDo("clearname");
+                yield return Wait(() => !cig.IsTag("CUSTOM_NAME_TAG"), 6f);
+                Record("蓝标签机：客机清掉名字，主机上也清掉了", !cig.IsTag("CUSTOM_NAME_TAG"), "");
+            }
+            foreach (var t in new[] { lab, blue }) if (t != null) { try { t.Destroy(); } catch { } }
+            try { cig.Destroy(); } catch { }
+            yield return Converge("标签机之后两边一致", 15f);
+
+            // 右键"全部取出"：由主机取，两件都取出来
+            var pack = SpawnOwned("fanny_pack");
+            GameInventory packInv = pack != null ? CoopWorld.ContentOf(pack, 0) : null;
+            int inside = 0;
+            if (packInv != null)
+                for (int i = 0; i < 2; i++)
+                {
+                    var b = DirectoryMaster.Item("bandage_item");
+                    b.EnableTag("IS_OWNED_TAG");
+                    if (GraphUtils.TryAcceptAll(packInv, b) == 0) inside++;
+                }
+            Record("主机造一个腰包、里面放两卷绷带（测试用）", pack != null && inside == 2, $"腰包 {pack != null}，里面 {inside} 件");
+            if (pack != null && inside == 2)
+            {
+                yield return Delay(2.5f);
+                yield return ClientDo("unload", pack.uniqueId.ToString());
+                yield return Wait(() => packInv.childItems.Count == 0, 8f);
+                Record("客机右键全部取出：主机上两件都取出来了", packInv.childItems.Count == 0, $"腰包里还剩 {packInv.childItems.Count} 件");
+                yield return Converge("全部取出后两边一致", 15f);
+            }
+
+            // 右键整理 / 撤销整理：由主机整理
+            var main = EmporiumEntry.Instance.invElement as GameGridInventory;
+            if (main != null && InventorySortHelper.CanSort(main))
+            {
+                string before = InvSig(main);
+                yield return ClientDo("sort");
+                yield return Wait(() => InvSig(main) != before, 8f);
+                Record("客机整理主背包：主机上整理了", InvSig(main) != before, "");
+                yield return Converge("整理后两边一致", 15f);
+                yield return ClientDo("unsort");
+                yield return Wait(() => InvSig(main) == before, 8f);
+                Record("客机撤销整理：主机上恢复了", InvSig(main) == before, "");
+                yield return Converge("撤销整理后两边一致", 15f);
+            }
+            else Log("主背包现在不能整理，跳过");
+
+            // 多选整组挪动（同一个格子里平移）：由主机挪
+            if (pack != null)
+            {
+                CoopWorld.ReadPos(pack, out int x0, out int y0, out _, out _);
+                yield return ClientDo("groupmove", pack.uniqueId.ToString());
+                var g = (LastReply?.S2 ?? "").Split(',');
+                if (g.Length == 2 && int.TryParse(g[0], out int tx) && int.TryParse(g[1], out int ty))
+                {
+                    yield return Wait(() => { CoopWorld.ReadPos(pack, out int x, out int y, out _, out _); return x == tx && y == ty; }, 8f);
+                    CoopWorld.ReadPos(pack, out int x1, out int y1, out _, out _);
+                    Record("客机多选整组挪动：主机上挪到了同一个位置", x1 == tx && y1 == ty, $"原来 ({x0},{y0})，客机要挪到 ({tx},{ty})，主机现在 ({x1},{y1})");
+                }
+                else Log("客机那边找不到能挪的空位，跳过整组挪动：" + (LastReply?.S2 ?? ""));
+                yield return Converge("整组挪动后两边一致", 15f);
+                try { pack.Destroy(); } catch { }
+                yield return Delay(1.5f);
+            }
+
+            // 配给站"兑换全部食品券"：由主机兑
+            var s1 = SpawnOwned("food_stamp");
+            var s2 = SpawnOwned("food_stamp");
+            if (s1 != null && s2 != null && PlayerStore.Instance.commissaryData != null)
+            {
+                int credit = PlayerStore.Instance.commissaryData.redeemedCredit;
+                int id1 = s1.uniqueId, id2 = s2.uniqueId;
+                yield return Delay(2f);
+                yield return ClientDo("redeemstamps");
+                yield return Wait(() => PlayerStore.Instance.commissaryData.redeemedCredit > credit || (CoopWorld.FindItem(id1) == null && CoopWorld.FindItem(id2) == null), 8f);
+                Record("客机兑换全部食品券：主机上兑了", PlayerStore.Instance.commissaryData.redeemedCredit > credit || CoopWorld.FindItem(id1) == null,
+                    $"代币 {credit} → {PlayerStore.Instance.commissaryData.redeemedCredit}");
+                foreach (var id in new[] { id1, id2 }) { var it = CoopWorld.FindItem(id); if (it != null) { try { it.Destroy(); } catch { } } }
+                yield return Converge("兑换食品券后两边一致", 15f);
+            }
+            else Log("造不出食品券，跳过兑换");
         }
 
         private static IEnumerator GameOverTest()
@@ -1249,6 +1445,7 @@ namespace ProbablyStolenTogether.Debugging
             yield return ClientDo("travel", AfterhourLocation.COMMISSARY);
             yield return Wait(() => MapUIManager.Instance?.Current?.Id == AfterhourLocation.COMMISSARY, 20f);
             Record("客机提议去配给站、投票后到达", MapUIManager.Instance?.Current?.Id == AfterhourLocation.COMMISSARY, MapUIManager.Instance?.Current?.Id ?? "-");
+            yield return OutsideReconnect();
             yield return Delay(3f);
             yield return Converge("到达配给站后两边一致", 15f);
 
@@ -1524,6 +1721,95 @@ namespace ProbablyStolenTogether.Debugging
                             break;
                         }
                     case "dismissbtn": PlayerStore.Instance.TryPlayerDismissCurrentClient(false); break;
+                    case "scratcherui":
+                        {
+                            var ui = ScratcherUIManager.Instance;
+                            extra = ui != null && ui.ui != null && ui.ui.activeSelf && ui.currentActiveScratcherItem != null ? ui.currentActiveScratcherItem.uniqueId.ToString() : "closed";
+                            break;
+                        }
+                    case "scratchall":
+                        {
+                            var input = UnityEngine.Object.FindObjectOfType<ScratchInput>();
+                            input?.OnAnyScratch();
+                            for (int s = 1; s <= 3; s++) ScratcherUIManager.Instance.OnScratchComplete(s);
+                            break;
+                        }
+                    case "closescratcher": ScratcherUIManager.Instance?.CloseUI(); break;
+                    case "labelset":
+                        {
+                            var p = arg.Split(',');
+                            var tool = CoopWorld.FindItem(int.Parse(p[0]));
+                            var target = CoopWorld.FindItem(int.Parse(p[1]));
+                            if (tool == null || target == null) { result = "找不到物品"; break; }
+                            tool.Target(target);
+                            var el = LabelerUIManager.Instance.verticalLayoutGroup.GetComponentsInChildren<LabelerElement>(true).FirstOrDefault();
+                            if (el == null) { extra = "no-element"; break; }
+                            var feat = (ItemFeature)HarmonyLib.AccessTools.Field(typeof(LabelerElement), "thisFeature").GetValue(el);
+                            int n = el.dropdown.options.Count;
+                            el.dropdown.SetValueWithoutNotify((el.dropdown.value + 1) % Math.Max(1, n));
+                            el.OnDropdownValueChanged();
+                            extra = target.itemFeatures.IndexOf(feat) + ":" + feat.fakeCondition?.identifier;
+                            LabelerUIManager.Instance.CloseUI();
+                            break;
+                        }
+                    case "rename":
+                        {
+                            var p = arg.Split(',');
+                            var tool = CoopWorld.FindItem(int.Parse(p[0]));
+                            var target = CoopWorld.FindItem(int.Parse(p[1]));
+                            if (tool == null || target == null) { result = "找不到物品"; break; }
+                            tool.Target(target);
+                            var ui = LabelerBlueUIManager.Instance;
+                            extra = ui.panel.activeSelf ? "open" : "closed";
+                            ui.inputField.text = p[2];
+                            ui.OnEditEnd(p[2]);
+                            break;
+                        }
+                    case "clearname": LabelerBlueUIManager.Instance.OnClearButtonClick(); LabelerBlueUIManager.Instance.CloseUI(); break;
+                    case "unload":
+                        {
+                            var it = CoopWorld.FindItem(int.Parse(arg));
+                            if (it == null) { result = "找不到物品"; break; }
+                            it.TryUnloadAll(false);
+                            break;
+                        }
+                    case "sort": InventorySortHelper.Sort((GameGridInventory)EmporiumEntry.Instance.invElement, false, false); break;
+                    case "unsort": InventorySortHelper.Undo((GameGridInventory)EmporiumEntry.Instance.invElement); break;
+                    case "groupmove":
+                        {
+                            // 选中这一件，在同一个格子里往右（或往下）挪到第一个放得下、又不和自己重叠的位置
+                            var it = CoopWorld.FindItem(int.Parse(arg)) as GameItemElement;
+                            var inv = it?.parentInventory;
+                            var msh = ItemMultiSelectHandler.current;
+                            if (it == null || inv == null || msh == null) { extra = "none"; break; }
+                            CoopWorld.ReadPos(it, out int x0, out int y0, out int o0, out bool f0);
+                            var b0 = new GridShapeBuilder(it.modifiedShape);
+                            int w = b0.maxX - b0.minX + 1, h = b0.maxY - b0.minY + 1;
+                            int dx = 0, dy = 0;
+                            for (int tryY = 0; tryY < 12 && dx == 0 && dy == 0; tryY++)
+                                for (int tryX = 0; tryX < 16; tryX++)
+                                {
+                                    int ddx = tryX - x0, ddy = tryY - y0;
+                                    if (Math.Abs(ddx) < w && Math.Abs(ddy) < h) continue; // 和自己重叠
+                                    var shape = new GridShapeBuilder(it.modifiedShape).SetTransform(tryX, tryY, f0, o0).Build();
+                                    var marker = inv.TryInventorySlot(it, it.unitCount, shape, null);
+                                    if (marker != null && marker.IsValid()) { dx = ddx; dy = ddy; break; }
+                                }
+                            if (dx == 0 && dy == 0) { extra = "no-space"; break; }
+                            var sel = (List<GameItemElement>)HarmonyLib.AccessTools.Field(typeof(ItemMultiSelectHandler), "selectedItems").GetValue(msh);
+                            sel.Clear();
+                            sel.Add(it);
+                            HarmonyLib.AccessTools.Method(typeof(ItemMultiSelectHandler), "CommitPrecisePlacement").Invoke(msh, new object[] { inv, dx, dy });
+                            sel.Clear();
+                            extra = (x0 + dx) + "," + (y0 + dy);
+                            break;
+                        }
+                    case "redeemstamps": CommissaryUIManager.Instance?.OnRedeemAllButtonClick(); break;
+                    case "where": extra = MapUIManager.Instance?.Current?.Id ?? "-"; break;
+                    case "leaveworld":
+                        CoopWorld.LeaveHostWorld();
+                        extra = "clientworld=" + CoopWorld.IsClientWorld;
+                        break;
                     case "gameover": extra = GameOverUIManager.Instance != null && GameOverUIManager.Instance.IsShowing ? "showing" : "not-showing"; break;
                     case "morning": extra = MorningInfo(); break;
                     case "bubble": extra = BubbleInfo(); break;
