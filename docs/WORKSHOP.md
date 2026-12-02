@@ -26,6 +26,17 @@ Trading, bargaining, machines, phone calls and trips outside are shared, and big
 Both subscribe, the host picks Co-op → Host a room in the main menu, and the friend joins through the Steam friends list.
 ```
 
+## 更新说明 v0.2.1
+
+```
+v0.2.1
+- Lower latency: when the client moves items in the backpack, counters, showcase or boxes, they land at once instead of waiting for the host.
+- Changes on the host side reach the client sooner.
+- Both players need this version to connect (0.2.0 and 0.2.1 can't connect).
+```
+
+（中文：降低操作延迟，客机在背包、柜台、展示柜、箱子里挪东西松手就到位；主机这边的变化更快传到客机。两个人都要更新到这个版本才能连上，0.2.0 和 0.2.1 连不上。）
+
 ## 更新说明 v0.2.0
 
 ```

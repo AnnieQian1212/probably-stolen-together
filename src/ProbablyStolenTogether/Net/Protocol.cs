@@ -10,7 +10,7 @@ namespace ProbablyStolenTogether.Net
     /// </summary>
     public static class Protocol
     {
-        public const int Version = 9;
+        public const int Version = 10;
 
         /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
         public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
