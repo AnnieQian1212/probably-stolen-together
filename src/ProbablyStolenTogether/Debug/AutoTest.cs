@@ -153,6 +153,9 @@ namespace ProbablyStolenTogether.Debugging
                         case "v020": yield return V020Tests(); break;
                         case "v020more": yield return V020MoreTests(); break;
                         case "latency": yield return LatencyTest(); break;
+                        case "direct": yield return DirectTests(); break;
+                        case "scanners": yield return ScannerHopperTests(); break;
+                        case "customers": yield return SpecialCustomerTests(); break;
                         case "gameover": yield return GameOverTest(); break;
                         default: Log("不认识的步骤 " + step); break;
                     }
@@ -239,6 +242,9 @@ namespace ProbablyStolenTogether.Debugging
                 yield return V020Tests();
                 yield return V020MoreTests();
                 yield return LatencyTest();
+                yield return DirectTests();
+                yield return ScannerHopperTests();
+                yield return SpecialCustomerTests();
 
                 // ── 关店投票（客机发起，主机自动同意） ──
                 // 店里有不能送走的顾客（例如安全检查员）时游戏本身不让关店：先由主机把顾客都打发走
@@ -596,6 +602,535 @@ namespace ProbablyStolenTogether.Debugging
             }
             foreach (var it in new[] { a, b }) { try { it.Destroy(); } catch { } }
             yield return Converge("操作延迟测试后两边一致", 15f);
+        }
+
+        /// <summary>电脑订单、电话占线、主机拿着时客机拖会弹回、拖进机器和垃圾桶不先放。</summary>
+        private static IEnumerator DirectTests()
+        {
+            Log("── 电脑订单、电话占线、主机拿着时客机去拖、拖进机器和垃圾桶 ──");
+
+            // 电脑订单：主机加一个要一卷绷带的订单，客机在电脑上点交付
+            var store = PlayerStore.Instance;
+            var bandage = SpawnOwned("bandage_item");
+            var req = new StoreRequest
+            {
+                title = "Coop test", id = "coop_test_request", description = "", requestedItem = "bandage_item", requiredItem = "bandage_item",
+                requiredItemCount = 1, creditReward = 10, reputationReward = 0, factionId = "FACTION_LOWER_LEVEL", duration = 3,
+            };
+            if (store.storeRequests == null) store.storeRequests = new List<StoreRequest>();
+            store.storeRequests.Add(req);
+            Record("主机加一个电脑订单、造一卷绷带（测试用）", bandage != null && req.CanFillRequest(), "");
+            if (bandage != null && req.CanFillRequest())
+            {
+                int cash = store.playerCash;
+                int Bandages() => EmporiumEntry.Instance.GetAllOwnedItems().Count(x => x != null && x.identifier == "bandage_item");
+                int bandagesBefore = Bandages();
+                int idx = store.storeRequests.IndexOf(req);
+                yield return Delay(2f);   // 订单列表同步到客机
+                yield return ClientDo("fillrequest", idx.ToString());
+                yield return Wait(() => !store.storeRequests.Contains(req), 6f);
+                Record("客机在电脑上交付订单：主机上交付了（订单消失、加钱、绷带用掉）",
+                    !store.storeRequests.Contains(req) && store.playerCash == cash + 10 && Bandages() == bandagesBefore - 1,
+                    $"订单还在 {store.storeRequests.Contains(req)}，钱 {cash} → {store.playerCash}，绷带 {bandagesBefore} → {Bandages()}");
+                yield return Delay(1.5f);
+                yield return ClientDo("requestcount");
+                Record("客机的订单列表跟着主机变", LastReply?.S2 == store.storeRequests.Count.ToString(), $"主机 {store.storeRequests.Count} / 客机 {LastReply?.S2}");
+            }
+            store.storeRequests.Remove(req);
+            if (bandage != null) { try { bandage.Destroy(); } catch { } }
+
+            // 电话占线：主机先打着电话，客机再拨号，主机的电话不能被挂断
+            long number = AnswerableNumber();
+            var pm = PhoneUIManager.Instance;
+            if (number != 0 && pm != null)
+            {
+                pm.OpenUI();
+                pm.AutoCall(number);
+                yield return Wait(() => PhoneSync.IsTalking(pm), 6f);
+                var talkingTo = pm.currentPhoneClient;
+                Record("主机自己打通一个电话（测试用）", PhoneSync.IsTalking(pm), $"号码 {number}");
+                if (PhoneSync.IsTalking(pm))
+                {
+                    yield return Delay(1.5f);
+                    yield return ClientDo("call", number.ToString());
+                    yield return Delay(2.5f);
+                    Record("主机通话时客机拨号：主机的电话没有被挂断", PhoneSync.IsTalking(pm) && ReferenceEquals(pm.currentPhoneClient, talkingTo), "");
+                }
+                pm.StopCall();
+                pm.CloseUI();
+                yield return ClientDo("phoneclose");
+                yield return Delay(1.5f);
+            }
+            else Log("没有会接的电话号码，跳过占线测试");
+
+            // 主机拿着一件东西时客机去拖：客机先放了，主机拒绝，1.5 秒内弹回
+            var held = SpawnOwned("bandage_item");
+            if (held != null)
+            {
+                yield return Delay(2.5f);
+                CoopWorld.ReadPos(held, out int hx, out int hy, out _, out _);
+                ItemSync.HostMayGrab(held);   // 和主机开始拖动时一样：记成主机拿着
+                yield return ClientDo("predmove", held.uniqueId.ToString());
+                string first = LastReply?.S2 ?? "";
+                yield return Delay(3f);
+                yield return ClientDo("pos", held.uniqueId.ToString());
+                CoopWorld.ReadPos(held, out int hx2, out int hy2, out _, out _);
+                Record("主机拿着时客机去拖：主机上没动", hx2 == hx && hy2 == hy, $"主机 ({hx},{hy}) → ({hx2},{hy2})");
+                Record("主机拿着时客机去拖：客机那边弹回原处", LastReply?.S2 == $"{hx},{hy}", $"客机先放到 {first}，现在 {LastReply?.S2}");
+                ItemSync.HostReleased(held);
+                try { held.Destroy(); } catch { }
+            }
+
+            // 拖进机器、垃圾桶：客机不先放（等主机）
+            var probe = SpawnOwned("bandage_item");
+            var machine = FindByIdentifier("blender");
+            if (probe != null)
+            {
+                yield return Delay(2.5f);
+                yield return ClientDo("predcheck", $"{probe.uniqueId},trash");
+                Record("拖进垃圾桶：客机不先放", (LastReply?.S2 ?? "").StartsWith("no:"), LastReply?.S2 ?? "(客机没回复)");
+                if (machine != null)
+                {
+                    yield return ClientDo("predcheck", $"{probe.uniqueId},{machine.uniqueId}");
+                    Record("拖进机器（搅拌机）：客机不先放", (LastReply?.S2 ?? "").StartsWith("no:"), LastReply?.S2 ?? "(客机没回复)");
+                }
+                yield return ClientDo("predcheck", $"{probe.uniqueId},main");
+                Record("拖进主背包：客机先放", LastReply?.S2 == "yes", LastReply?.S2 ?? "(客机没回复)");
+                try { probe.Destroy(); } catch { }
+            }
+            yield return Converge("这几项测试后两边一致", 15f);
+        }
+
+        /// <summary>一个物品放进主背包，放不下就放后仓；返回它所在的格子是否成功。</summary>
+        private static bool PutOwned(GameItem it)
+        {
+            if (it == null) return false;
+            it.EnableTag("IS_OWNED_TAG");
+            var e = EmporiumEntry.Instance;
+            return GraphUtils.TryAcceptAll(e.invElement, it) == 0 || GraphUtils.TryAcceptAll(e.backInvinvElement, it) == 0;
+        }
+
+        /// <summary>造一粒咖啡因药丸，实际是街头标准，标签写成实验室纯度（扫描仪能匹配、能质问）。</summary>
+        private static GameItem MislabeledPill()
+        {
+            var pill = DirectoryMaster.Item("caffeine_pill");
+            if (pill == null) return null;
+            ChemicalProductHelper.SetPurityFeature(pill, ItemConditionList.CreateStreetStandard(), ItemConditionList.CreateLabPure());
+            var f = ChemicalProductHelper.GetChemicalFeature(pill);
+            if (f != null) f.isFeatureMatch = false;
+            return pill;
+        }
+
+        /// <summary>化学扫描仪、水质扫描仪、水质试纸（匹配、质问），料斗"立即转移"，吸粪机器人。</summary>
+        private static IEnumerator ScannerHopperTests()
+        {
+            Log("── 扫描仪、试纸、料斗、吸粪机器人 ──");
+
+            // 化学扫描仪：匹配（自己的药丸）
+            var pill = MislabeledPill();
+            if (pill != null && PutOwned(pill))
+            {
+                yield return Delay(2.5f);
+                yield return ClientDo("scan", $"chemmatch,{pill.uniqueId}");
+                var f = ChemicalProductHelper.GetChemicalFeature(pill);
+                yield return Wait(() => f.IsExposed() && f.realCondition?.identifier == f.fakeCondition?.identifier, 6f);
+                Record("客机用化学扫描仪匹配标签：主机上揭穿并改好标签", f.IsExposed() && f.realCondition?.identifier == f.fakeCondition?.identifier,
+                    $"揭穿 {f.IsExposed()}，真 {f.realCondition?.identifier} / 标签 {f.fakeCondition?.identifier}");
+                try { pill.Destroy(); } catch { }
+            }
+            else Record("造一粒标签不对的药丸（测试用）", false, "造不出或放不下");
+
+            // 水质扫描仪：匹配（自己的一瓶水，标签写高质量、实际普通）
+            var water = WaterPremadeHelper.BaseWaterAsHQWater("bottled_water");
+            if (water != null && PutOwned(water))
+            {
+                yield return Delay(2.5f);
+                yield return ClientDo("scan", $"watermatch,{water.uniqueId}");
+                var wf = WaterFeatureHelper.GetWaterFeature(water);
+                yield return Wait(() => wf.IsExposed(), 6f);
+                Record("客机用水质扫描仪匹配标签：主机上揭穿了", wf.IsExposed(), $"标签纯度 {wf.customIntValue1}，实际 {WaterHelper.GetWaterPurity(water)}");
+                try { water.Destroy(); } catch { }
+            }
+            else Record("造一瓶标签不对的水（测试用）", false, "造不出或放不下");
+
+            // 水质试纸：客机用在一瓶水上（本机看结果、主机记下试纸），再在试纸界面里匹配
+            var strip = DirectoryMaster.Item("water_test_strip");
+            var w2 = WaterPremadeHelper.BaseWaterAsHQWater("bottled_water");
+            if (strip != null && w2 != null && PutOwned(strip) && PutOwned(w2))
+            {
+                yield return Delay(2.5f);
+                yield return ClientDo("strip", $"{strip.uniqueId},{w2.uniqueId}");
+                Record("客机用水质试纸：试纸界面开在客机上", LastReply?.S2 == "open", LastReply?.S2 ?? "(客机没回复)");
+                yield return Wait(() => strip.IsTag("IS_SPENT") && strip.GetTagReadonly("ASSOCIATED_ITEM_ID").GetInt() == w2.uniqueId, 6f);
+                Record("客机用水质试纸：主机上试纸用掉、记下了是哪瓶水", strip.IsTag("IS_SPENT") && strip.GetTagReadonly("ASSOCIATED_ITEM_ID").GetInt() == w2.uniqueId,
+                    $"用掉 {strip.IsTag("IS_SPENT")}，水质 {strip.GetTagReadonly("TEST_WATER_QUALITY").GetInt()}");
+                var wf2 = WaterFeatureHelper.GetWaterFeature(w2);
+                yield return Wait(() => wf2.IsExposed(), 6f);
+                Record("客机在试纸界面里匹配标签：主机上揭穿了", wf2.IsExposed(), "");
+            }
+            foreach (var it in new[] { strip, w2 }) if (it != null) { try { it.Destroy(); } catch { } }
+
+            // 质问（化学、水）：东西放在柜台上（不是自己的），要有顾客
+            yield return EnsureCustomer();
+            if (PlayerStore.Instance.currentClientInstance != null)
+            {
+                yield return Delay(4f);
+                PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+                var cp = MislabeledPill();
+                bool onTable = cp != null && PlayerStore.Instance.TryAddDirectSellingItemToTable(cp, false, ignorePerk: true);
+                if (onTable)
+                {
+                    yield return Delay(2.5f);
+                    yield return ClientDo("scan", $"chemconfront,{cp.uniqueId}");
+                    yield return Wait(() => cp.IsTag("ALREADY_CONFRONTED_TAG"), 6f);
+                    Record("客机用化学扫描仪当面质问：主机上执行了（揭穿、记为已质问）", cp.IsTag("ALREADY_CONFRONTED_TAG") && ChemicalProductHelper.GetChemicalFeature(cp).IsExposed(), "");
+                    yield return Delay(4f);
+                }
+                else Record("柜台上放一粒标签不对的药丸（测试用）", false, "放不下");
+                PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+                var cw = WaterPremadeHelper.BaseWaterAsHQWater("bottled_water");
+                bool wOnTable = cw != null && PlayerStore.Instance.TryAddDirectSellingItemToTable(cw, false, ignorePerk: true);
+                if (wOnTable)
+                {
+                    yield return Delay(2.5f);
+                    yield return ClientDo("scan", $"waterconfront,{cw.uniqueId}");
+                    yield return Wait(() => cw.IsTag("ALREADY_CONFRONTED_TAG"), 6f);
+                    Record("客机用水质扫描仪当面质问：主机上执行了", cw.IsTag("ALREADY_CONFRONTED_TAG") && WaterFeatureHelper.GetWaterFeature(cw).IsExposed(), "");
+                    yield return Delay(4f);
+                }
+                else Record("柜台上放一瓶标签不对的水（测试用）", false, "放不下");
+                PlayerStore.Instance.RemoveNotOwnedItemFromTable();
+                if (PlayerStore.Instance.currentClientInstance != null) PlayerStore.Instance.DismissCurrentClient();
+                yield return Delay(3f);
+            }
+            else Log("叫不来顾客，跳过质问");
+
+            // 料斗"立即转移"：两个小背包，一个放入料斗和三卷绷带，一个放出料斗
+            var boxA = SpawnOwned("backpack_small");
+            var boxB = SpawnOwned("backpack_small");
+            var gA = boxA != null ? CoopWorld.ContentOf(boxA, 0) : null;
+            var gB = boxB != null ? CoopWorld.ContentOf(boxB, 0) : null;
+            var intake = DirectoryMaster.Item("intake_hopper");
+            var outlet = DirectoryMaster.Item("outlet_hopper");
+            int put = 0;
+            bool hopperOk = gA != null && gB != null && intake != null && outlet != null
+                && GraphUtils.TryAcceptAll(gA, intake) == 0 && GraphUtils.TryAcceptAll(gB, outlet) == 0;
+            if (hopperOk)
+            {
+                for (int i = 0; i < 3; i++) if (GraphUtils.TryAcceptAll(gA, DirectoryMaster.Item("bandage_item")) == 0) put++;
+                HopperHelper.Link(intake, outlet);
+            }
+            Record("主机搭好两个料斗、入料斗旁边放三卷绷带（测试用）", hopperOk && put == 3, $"放了 {put} 卷");
+            if (hopperOk && put == 3)
+            {
+                yield return Delay(2.5f);
+                yield return ClientDo("hopperrun", intake.uniqueId.ToString());
+                int Count(GameInventory g) => g.childItems.Count(x => x != null && x.identifier == "bandage_item");
+                yield return Wait(() => Count(gB) == 3, 8f);
+                Record("客机点料斗\"立即转移\"：三卷都过去了（以前只过去一件）", Count(gB) == 3 && Count(gA) == 0, $"出料斗那边 {Count(gB)} 卷，入料斗这边还剩 {Count(gA)} 卷");
+                yield return Converge("料斗之后两边一致", 15f);
+            }
+            foreach (var it in new[] { boxA, boxB }) if (it != null) { try { it.Destroy(); } catch { } }
+
+            // 吸粪机器人：和两坨粪便放在同一个背包里，客机激活
+            var box = SpawnOwned("backpack_small");
+            var g = box != null ? CoopWorld.ContentOf(box, 0) : null;
+            var robot = DirectoryMaster.Item("vacuum_robot");
+            int feces = 0;
+            bool robotOk = g != null && robot != null && GraphUtils.TryAcceptAll(g, robot) == 0;
+            if (robotOk) for (int i = 0; i < 2; i++) if (GraphUtils.TryAcceptAll(g, DirectoryMaster.Item("feces_small")) == 0) feces++;
+            Record("主机把吸粪机器人和两坨粪便放进一个背包（测试用）", robotOk && feces == 2, $"粪便 {feces}");
+            if (robotOk && feces == 2)
+            {
+                yield return Delay(2.5f);
+                yield return ClientDo("activate", robot.uniqueId.ToString());
+                var bin = CoopWorld.ContentsOf(robot).OfType<GameGridInventory>().FirstOrDefault();
+                yield return Wait(() => bin != null && bin.childItems.Count(x => x != null && x.IsTag("ANIMAL_FECES_TAG")) == 2, 8f);
+                int inBin = bin != null ? bin.childItems.Count(x => x != null && x.IsTag("ANIMAL_FECES_TAG")) : -1;
+                Record("客机启动吸粪机器人：两坨都收进机器人里了", inBin == 2 && !g.childItems.Any(x => x != null && x.IsTag("ANIMAL_FECES_TAG")), $"机器人里 {inBin}");
+                yield return Converge("吸粪机器人之后两边一致", 15f);
+            }
+            if (box != null) { try { box.Destroy(); } catch { } }
+            yield return Delay(1.5f);
+        }
+
+        // 交易平板内部的字段（测试读按钮状态、确认框、选中的物品用）
+        private static readonly System.Reflection.FieldInfo NegoPrimary = HarmonyLib.AccessTools.Field(typeof(NegociationUIManager), "primaryButton");
+        private static readonly System.Reflection.FieldInfo NegoSecondary = HarmonyLib.AccessTools.Field(typeof(NegociationUIManager), "secondaryButton");
+        private static readonly System.Reflection.FieldInfo NegoSignature = HarmonyLib.AccessTools.Field(typeof(NegociationUIManager), "builtSignature");
+        private static readonly System.Reflection.FieldInfo NegoFrame = HarmonyLib.AccessTools.Field(typeof(NegociationUIManager), "frame");
+        private static readonly System.Reflection.FieldInfo NegoSelected = HarmonyLib.AccessTools.Field(typeof(NegociationUIManager), "selectedItem");
+        private static readonly System.Reflection.MethodInfo NegoRefreshNow = HarmonyLib.AccessTools.Method(typeof(NegociationUIManager), "RefreshNow");
+        private static readonly System.Reflection.MethodInfo NegoRowClick = HarmonyLib.AccessTools.Method(typeof(NegociationUIManager), "OnRowClick");
+
+        private static string TabletButtonState(object o)
+        {
+            var b = o as TabletButton;
+            return b == null ? "-" : (b.Interactable ? "on" : "off");
+        }
+
+        private static bool ConfirmShown()
+        {
+            try
+            {
+                var fr = NegoFrame?.GetValue(NegociationUIManager.Instance) as NegotiationTabletFrame;
+                return fr != null && fr.confirmRoot != null && fr.confirmRoot.activeSelf;
+            }
+            catch { return false; }
+        }
+
+        private static List<GameItem> NonOwnedFront() =>
+            EmporiumEntry.Instance.frontInvinvElement.childItems.Where(i => i != null && !GeneralHelper.IsItemOwned(i)).ToList();
+
+        private static StoreClient CurrentBlueprint() => PlayerStore.Instance.currentClientInstance?.GetClientBlueprint();
+
+        /// <summary>主机：把指定的顾客插到队首并叫进店（像游戏自带的调试面板那样），等他开始说话。</summary>
+        private static IEnumerator CallCustomer(StoreClient c)
+        {
+            var s = PlayerStore.Instance;
+            if (s.currentClientInstance != null) s.DismissCurrentClient(callNextWhenPossible: false);
+            yield return Wait(() => s.currentClientInstance == null && s.lockNextBellFlag == 0 && !s.isClientBeingArrested && !s.isHandlingShootout
+                && (StoreClientMono.Instance == null || !StoreClientMono.Instance.IsMoving()) && DialogUIManager.Instance.GetCurrentDialog() == null, 15f);
+            yield return Delay(1f);
+            ClearCounters();
+            s.storeClientManager.AddNextClient(c);
+            s.TryCallNextClient();
+            yield return Wait(() => CurrentBlueprint() == c, 3f);
+            yield return Wait(() => s.isClientArrived && c.isMainDialogueStarted, 25f);
+            if (CurrentBlueprint() == c && DialogUIManager.Instance.GetCurrentDialog() == null && !c.isIntroduced)
+                DialogUIManager.Instance.StartDialogue(c.mainDialogue, forcedStart: true);
+            yield return Delay(0.5f);
+        }
+
+        /// <summary>
+        /// 主机：清空交易台（顾客的东西拿走，自己的东西放回背包；背包满了放不回的直接删掉，这是测试存档的副本）。
+        /// 第一次完整跑时交易台被前面的测试堆满了，后面放上去的枪和罐头被游戏当场删掉（"back counter full"）。
+        /// </summary>
+        private static void ClearCounters()
+        {
+            var s = PlayerStore.Instance;
+            var e = EmporiumEntry.Instance;
+            s.RemoveNotOwnedItemFromTable();
+            try { e.TransferOwnedItemBackToInv(); } catch { }
+            var left = e.backInvinvElement.childItems.Where(i => i != null).ToList();
+            if (left.Count > 0)
+            {
+                Log($"交易台上还剩 {left.Count} 件放不回背包，删掉：" + string.Join(", ", left.Select(i => i.identifier)));
+                foreach (var it in left) { try { it.Destroy(); } catch { } }
+            }
+        }
+
+        /// <summary>主机：推进对话（有选项选第一个），直到 done 成立。</summary>
+        private static IEnumerator AdvanceUntil(StoreClient c, Func<bool> done, float timeout)
+        {
+            float end = Time.unscaledTime + timeout;
+            while (Time.unscaledTime < end && !done() && CurrentBlueprint() == c)
+            {
+                var d = DialogUIManager.Instance;
+                if (d.IsChoice()) d.SelectChoice(0); else d.OnAdvancePressed();
+                yield return Delay(0.4f);
+            }
+        }
+
+        /// <summary>主机：等顾客自己走（做完生意的会自己走），不走就送走；再把柜台上测试用的东西收回背包。</summary>
+        private static IEnumerator SendAwayCustomer(StoreClient c)
+        {
+            var s = PlayerStore.Instance;
+            yield return Wait(() => CurrentBlueprint() != c, 8f);
+            if (CurrentBlueprint() == c) s.DismissCurrentClient(callNextWhenPossible: false);
+            yield return Wait(() => s.currentClientInstance == null && s.lockNextBellFlag == 0, 15f);
+            yield return Delay(2.5f);
+            ClearCounters();
+            yield return Delay(1f);
+        }
+
+        /// <summary>以物易物、买情报、枪匠订单、批发、限购一件、超出预算：主机叫来指定的顾客，客机在交易平板上按按钮。</summary>
+        private static IEnumerator SpecialCustomerTests()
+        {
+            var s = PlayerStore.Instance;
+            if (s.storeState != PlayerStore.StoreState.OPEN) { Log("店没开，跳过特定顾客的交易测试"); yield break; }
+            Log("── 特定顾客的交易：以物易物、买情报、枪匠订单、批发、限购一件、超出预算 ──");
+            if (s.currentClientInstance != null) s.DismissCurrentClient(callNextWhenPossible: false);
+            if (s.playerCash < 600) s.ModCash(600 - s.playerCash, playSound: false);
+            yield return Delay(3f);
+
+            // ── 以物易物：顾客要一件食物，换给玩家两个血袋 ──
+            {
+                var c = StoreClientListBarter.CreateNormalFoodBarter();
+                yield return CallCustomer(c);
+                yield return AdvanceUntil(c, () => c.isIntroduced, 20f);
+                Record("以物易物的顾客进店、摆出报价（测试用）", CurrentBlueprint() == c && c.isIntroduced, $"顾客 {CurrentBlueprint()?.identifier}");
+                if (CurrentBlueprint() == c && c.isIntroduced)
+                {
+                    var food = DirectoryMaster.Item("processed_meat");
+                    s.AddDirectToWeightedTable(food, isOwend: true);
+                    yield return Delay(2.5f);
+                    yield return ClientDo("tabbtn");
+                    Record("以物易物：客机平板上\"接受\"按钮能点（以前一直是灰的）", (LastReply?.S2 ?? "").StartsWith("p=on"), LastReply?.S2 ?? "(客机没回复)");
+                    int cash = s.playerCash;
+                    yield return ClientDo("nego", "OfferAccept");
+                    yield return Wait(() => c.isBusinessComplete, 6f);
+                    Record("以物易物：客机点\"接受\"，主机上成交（食物交出、钱不变）",
+                        c.isBusinessComplete && ReferenceEquals(food.parentInventory, EmporiumEntry.Instance.soldElement) && s.playerCash == cash,
+                        $"成交 {c.isBusinessComplete}，钱 {cash} → {s.playerCash}");
+                    yield return Converge("以物易物之后两边一致", 15f);
+                }
+                yield return SendAwayCustomer(c);
+            }
+
+            // ── 买情报：付 50 ──
+            {
+                var c = StoreClientListInformation.CreateShadyCustomer();
+                yield return CallCustomer(c);
+                yield return AdvanceUntil(c, () => c.isIntroduced, 20f);
+                Record("卖情报的顾客进店、说完开场（测试用）", CurrentBlueprint() == c && c.isIntroduced, $"顾客 {CurrentBlueprint()?.identifier}");
+                if (CurrentBlueprint() == c && c.isIntroduced)
+                {
+                    yield return Delay(2f);
+                    yield return ClientDo("tabbtn");
+                    Record("买情报：客机平板上\"买情报\"按钮能点", (LastReply?.S2 ?? "").StartsWith("p=on"), LastReply?.S2 ?? "(客机没回复)");
+                    int cash = s.playerCash;
+                    yield return ClientDo("nego", "OfferAccept");
+                    yield return Wait(() => c.isBusinessComplete, 6f);
+                    Record("买情报：客机付钱，主机上成交、扣了情报费", c.isBusinessComplete && s.playerCash == cash - c.serviceCost,
+                        $"成交 {c.isBusinessComplete}，钱 {cash} → {s.playerCash}（情报费 {c.serviceCost}）");
+                    yield return Converge("买情报之后两边一致", 15f);
+                }
+                yield return SendAwayCustomer(c);
+            }
+
+            // ── 枪匠订单：要一把 22 口径的枪 ──
+            {
+                var order = new GunOrderData { tier = 1, baseReward = 100, dialogText = "test order" };
+                order.mandatoryRequirements.Add(new GunOrderRequirement { id = "GUN_CALIBER_TAG", value = 22, isCaliber = true });
+                var c = StoreClientListGun.CreateLLGunBuyer(order);
+                yield return CallCustomer(c);
+                yield return AdvanceUntil(c, () => DialogUIManager.Instance.GetCurrentDialog() == null, 12f);
+                Record("枪匠订单的顾客进店（测试用）", CurrentBlueprint() == c, $"顾客 {CurrentBlueprint()?.identifier}");
+                if (CurrentBlueprint() == c)
+                {
+                    yield return Delay(2f);
+                    yield return ClientDo("custinfo");
+                    Record("枪匠订单：客机拿到了订单要求（以前平板上是空的）", (LastReply?.S2 ?? "").Contains("gun=1"), LastReply?.S2 ?? "(客机没回复)");
+                    var gun = PreBuiltItemHelper.CreateHandmadeGun();
+                    s.AddDirectToWeightedTable(gun, isOwend: true);
+                    yield return Delay(2.5f);
+                    yield return ClientDo("tabbtn");
+                    Record("枪匠订单：放上合要求的枪后，客机平板上\"接受\"能点", (LastReply?.S2 ?? "").StartsWith("p=on"), LastReply?.S2 ?? "(客机没回复)");
+                    var orderGun = GunOrderData.ResolveOrderGun();
+                    int reward = orderGun != null ? c.gunOrderData.GetTotalReward(orderGun) : -1;
+                    int cash = s.playerCash;
+                    yield return ClientDo("nego", "OfferAccept");
+                    yield return Wait(() => s.playerCash != cash, 6f);
+                    Record("枪匠订单：客机交货，主机上收了报酬、枪交出去了",
+                        s.playerCash == cash + reward && !EmporiumEntry.Instance.backInvinvElement.childItems.Contains(gun),
+                        $"钱 {cash} → {s.playerCash}（报酬 {reward}）");
+                    yield return Converge("枪匠订单之后两边一致", 15f);
+                }
+                yield return SendAwayCustomer(c);
+            }
+
+            // ── 批发：拾荒者摆出 6 件货，批发价打折 ──
+            {
+                var c = StoreClientList.CreateJunkerSellOnly();
+                yield return CallCustomer(c);
+                yield return AdvanceUntil(c, () => c.isIntroduced, 20f);
+                Record("出批发价的顾客进店、摆出货（测试用）", CurrentBlueprint() == c && c.isOfferWholesale, $"顾客 {CurrentBlueprint()?.identifier}，批发 {c.isOfferWholesale}");
+                if (CurrentBlueprint() == c && c.isOfferWholesale)
+                {
+                    yield return Delay(2.5f);
+                    int price = s.GetWholesalePrice();
+                    int saved = s.playerCash;
+                    if (price > 0)
+                    {
+                        s.playerCash = price - 1;
+                        yield return Delay(1.5f);
+                        yield return ClientDo("tabbtn");
+                        Record("批发：钱不够时客机平板上批发按钮是灰的", (LastReply?.S2 ?? "").EndsWith("s=off"), $"{LastReply?.S2}（批发价 {price}）");
+                    }
+                    s.playerCash = Math.Max(saved, price + 50);
+                    yield return Delay(1.5f);
+                    yield return ClientDo("tabbtn");
+                    Record("批发：客机能看到批发按钮、钱够时能点", (LastReply?.S2 ?? "").EndsWith("s=on"), $"{LastReply?.S2}（批发价 {price}）");
+                    int cash = s.playerCash;
+                    yield return ClientDo("nego", "Wholesale");
+                    yield return Wait(() => !c.isOfferWholesale, 6f);
+                    Record("批发：客机点批发，主机上整批买下、扣了批发价",
+                        !c.isOfferWholesale && s.playerCash == cash - price && EmporiumEntry.Instance.GetAllNonOwnedItem().Count == 0,
+                        $"钱 {cash} → {s.playerCash}（批发价 {price}），柜台上还有 {EmporiumEntry.Instance.GetAllNonOwnedItem().Count} 件不是玩家的");
+                    yield return Converge("批发之后两边一致", 15f);
+                }
+                yield return SendAwayCustomer(c);
+            }
+
+            // ── 限购一件：顾客摆出几个血袋，客机选中最后一个再买 ──
+            {
+                var c = StoreClientList.CreateScavBlood();
+                c.isMultiBuyDisabled = true;
+                yield return CallCustomer(c);
+                yield return AdvanceUntil(c, () => NonOwnedFront().Count >= 2, 20f);
+                yield return AdvanceUntil(c, () => DialogUIManager.Instance.GetCurrentDialog() == null, 8f);
+                foreach (var it in NonOwnedFront()) GraphUtils.TryAcceptAll(EmporiumEntry.Instance.backInvinvElement, it);
+                yield return Delay(2.5f);
+                var goods = NonOwnedBack();
+                Record("限购一件的顾客进店、货放上交易台（测试用）", CurrentBlueprint() == c && goods.Count >= 2, $"交易台上顾客的货 {goods.Count} 件");
+                if (CurrentBlueprint() == c && goods.Count >= 2)
+                {
+                    var pick = goods[goods.Count - 1];
+                    long value = pick.GetNegociatedValue();
+                    int cash = s.playerCash;
+                    yield return ClientDo("selectbuy", pick.uniqueId.ToString());
+                    Record("限购一件：客机平板上选中了那一件", LastReply?.S2 == pick.uniqueId.ToString(), $"选中 {LastReply?.S2} / 要买 {pick.uniqueId}");
+                    yield return Wait(() => GeneralHelper.IsItemOwned(pick), 6f);
+                    int othersOwned = goods.Count(x => x != pick && GeneralHelper.IsItemOwned(x));
+                    Record("限购一件：买的是客机选中的那件（只买了这一件）", GeneralHelper.IsItemOwned(pick) && othersOwned == 0,
+                        $"选中的归玩家 {GeneralHelper.IsItemOwned(pick)}，别的被买了 {othersOwned} 件，钱 {cash} → {s.playerCash}（标价 {value}）");
+                    yield return Converge("限购一件之后两边一致", 15f);
+                }
+                yield return SendAwayCustomer(c);
+            }
+
+            // ── 超出预算：预算 5 的买家，卖一罐肉 ──
+            {
+                var c = StoreClientList.CreateSpacerClientFood();
+                c.SetClientBudget(5);
+                yield return CallCustomer(c);
+                yield return AdvanceUntil(c, () => DialogUIManager.Instance.GetCurrentDialog() == null, 12f);
+                Record("预算很少的买家进店（测试用）", CurrentBlueprint() == c, $"顾客 {CurrentBlueprint()?.identifier}，预算 {c.GetBudget()}");
+                if (CurrentBlueprint() == c)
+                {
+                    var food = DirectoryMaster.Item("processed_meat");
+                    s.AddDirectToWeightedTable(food, isOwend: true);
+                    yield return Delay(2.5f);
+                    int cash = s.playerCash;
+                    int budget = c.GetBudget();
+
+                    yield return ClientDo("nego", "SellAll");
+                    yield return Delay(2f);
+                    yield return ClientDo("confirmshown");
+                    Record("超出预算：确认框弹在客机这边", LastReply?.S2 == "yes", LastReply?.S2 ?? "(客机没回复)");
+                    Record("超出预算：主机这边没有弹确认框", !ConfirmShown(), "");
+                    Record("超出预算：确认之前没有卖出", s.playerCash == cash && GeneralHelper.IsItemOwned(food), $"钱 {cash} → {s.playerCash}");
+
+                    yield return ClientDo("nego", "ConfirmNo");
+                    yield return Delay(2f);
+                    yield return ClientDo("confirmshown");
+                    Record("超出预算：客机点\"否\"，确认框关了、东西没卖", LastReply?.S2 == "no" && s.playerCash == cash && GeneralHelper.IsItemOwned(food),
+                        $"确认框 {LastReply?.S2}，钱 {cash} → {s.playerCash}");
+
+                    yield return ClientDo("nego", "SellAll");
+                    yield return Delay(2f);
+                    yield return ClientDo("confirmshown");
+                    bool shown = LastReply?.S2 == "yes";
+                    yield return ClientDo("nego", "ConfirmYes");
+                    yield return Wait(() => s.playerCash != cash, 6f);
+                    Record("超出预算：客机再卖、点\"是\"，主机上按剩下的预算卖出",
+                        shown && s.playerCash == cash + budget && ReferenceEquals(food.parentInventory, EmporiumEntry.Instance.soldElement),
+                        $"确认框 {(shown ? "弹了" : "没弹")}，钱 {cash} → {s.playerCash}（预算 {budget}）");
+                    yield return Converge("超出预算之后两边一致", 15f);
+                }
+                yield return SendAwayCustomer(c);
+            }
         }
 
         private static IEnumerator GameOverTest()
@@ -1876,6 +2411,67 @@ namespace ProbablyStolenTogether.Debugging
                         }
                     case "redeemstamps": CommissaryUIManager.Instance?.OnRedeemAllButtonClick(); break;
                     case "where": extra = MapUIManager.Instance?.Current?.Id ?? "-"; break;
+                    case "fillrequest":
+                        {
+                            // 像玩家在电脑上点"交付"一样：走 StoreRequestElement.OnClick（会被补丁变成请求）
+                            var list = PlayerStore.Instance.storeRequests;
+                            int i = int.Parse(arg);
+                            if (list == null || i < 0 || i >= list.Count) { extra = "no-request"; break; }
+                            var go = new GameObject("coop_test_request_element");
+                            var el = go.AddComponent<StoreRequestElement>();
+                            el.storeRequest = list[i];
+                            el.OnClick();
+                            UnityEngine.Object.Destroy(go);
+                            break;
+                        }
+                    case "requestcount": extra = (PlayerStore.Instance.storeRequests?.Count ?? 0).ToString(); break;
+                    case "scan":
+                        {
+                            // 走游戏里扫描仪界面按钮调用的那几个方法（会被补丁变成请求）
+                            var p = arg.Split(',');
+                            var it = CoopWorld.FindItem(int.Parse(p[1]));
+                            if (it == null) { result = "找不到物品"; break; }
+                            switch (p[0])
+                            {
+                                case "chemmatch": ChemScannerUIManager.MatchChemLabel(it, null, null, null); break;
+                                case "chemconfront": ChemScannerUIManager.ConFrontChem(it, null); break;
+                                case "watermatch": WaterScannerUIManager.MatchWaterLabel(it, null, null, null); break;
+                                case "waterconfront": WaterScannerUIManager.ConfrontWater(it, null); break;
+                            }
+                            break;
+                        }
+                    case "strip":
+                        {
+                            var p = arg.Split(',');
+                            var s = CoopWorld.FindItem(int.Parse(p[0]));
+                            var w = CoopWorld.FindItem(int.Parse(p[1]));
+                            if (s == null || w == null) { result = "找不到物品"; break; }
+                            s.Target(w);
+                            var ui = WaterStripUIManager.Instance;
+                            extra = ui != null && ui.currentWaterContainer == w ? "open" : "not-open";
+                            if (ui != null && ui.currentWaterContainer != null) ui.OnMatch();
+                            break;
+                        }
+                    case "hopperrun":
+                        {
+                            var it = CoopWorld.FindItem(int.Parse(arg));
+                            if (it == null) { result = "找不到物品"; break; }
+                            HopperHelper.RunAndRecord(it);
+                            break;
+                        }
+                    case "predcheck":
+                        {
+                            // 只看能不能先放（不真的挪）：目标是 trash、main，或者某件机器的第一个格子
+                            var p = arg.Split(',');
+                            var it = CoopWorld.FindItem(int.Parse(p[0]));
+                            GameInventory target = p[1] == "trash" ? EmporiumEntry.Instance.trashInvElement
+                                : p[1] == "main" ? EmporiumEntry.Instance.invElement
+                                : CoopWorld.ContentOf(CoopWorld.FindItem(int.Parse(p[1])), 0);
+                            if (it == null || target == null) { extra = "none"; break; }
+                            string why = ItemSync.WhyNotPredict(it, target, it.unitCount);
+                            extra = why == null ? "yes" : "no:" + why;
+                            break;
+                        }
                     case "pos":
                         {
                             var it = CoopWorld.FindItem(int.Parse(arg));
@@ -1978,8 +2574,43 @@ namespace ProbablyStolenTogether.Debugging
                     case "nego":
                         if (arg == "BuyAll") NegociationUIManager.Instance.OnBuyAllClick();
                         else if (arg == "SellAll") NegociationUIManager.Instance.OnSellAllClick();
+                        else if (arg == "Wholesale") NegociationUIManager.Instance.OnWholesaleClick();
+                        else if (arg == "OfferAccept") NegociationUIManager.Instance.OnOfferAcceptClick();
+                        else if (arg == "ConfirmYes") NegociationUIManager.Instance.OnConfirmPanelYes();
+                        else if (arg == "ConfirmNo") NegociationUIManager.Instance.OnConfirmPanelNo();
                         else result = "不认识的按钮 " + arg;
                         break;
+                    case "tabbtn":
+                        {
+                            // 交易平板上两个大按钮现在的样子："p=on;s=-"（on 能点、off 灰的、- 没有这个按钮）
+                            var n = NegociationUIManager.Instance;
+                            if (n == null) { extra = "none"; break; }
+                            if (n.uiObject != null && !n.uiObject.activeSelf) n.OpenUI();
+                            NegoSignature?.SetValue(n, null);
+                            NegoRefreshNow?.Invoke(n, null);
+                            extra = $"p={TabletButtonState(NegoPrimary?.GetValue(n))};s={TabletButtonState(NegoSecondary?.GetValue(n))}";
+                            break;
+                        }
+                    case "selectbuy":
+                        {
+                            // 在平板列表里点一行选中这件，再按"买"
+                            var n = NegociationUIManager.Instance;
+                            var it = CoopWorld.FindItem(int.Parse(arg));
+                            if (n == null || it == null) { result = "找不到物品"; break; }
+                            if (!ReferenceEquals(NegoSelected?.GetValue(n), it)) NegoRowClick?.Invoke(n, new object[] { it });
+                            var sel = NegoSelected?.GetValue(n) as GameItem;
+                            extra = sel != null ? sel.uniqueId.ToString() : "0";
+                            n.OnBuyAllClick();
+                            break;
+                        }
+                    case "confirmshown": extra = ConfirmShown() ? "yes" : "no"; break;
+                    case "custinfo":
+                        {
+                            var cc = CurrentBlueprint();
+                            extra = cc == null ? "none"
+                                : $"{cc.clientIntent}|intro={cc.isIntroduced}|gun={cc.gunOrderData?.mandatoryRequirements?.Count ?? -1}|wholesale={cc.isOfferWholesale}|barter={cc.barterOffer != null}";
+                            break;
+                        }
                     case "moveto":
                         {
                             var p = arg.Split(',');
