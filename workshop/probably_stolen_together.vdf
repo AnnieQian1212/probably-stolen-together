@@ -6,5 +6,5 @@
 	"previewfile"		"D:\\github-repo\\probably-stolen-together\\dist\\preview.png"
 	"visibility"		"0"
 	"title"		"Probably Stolen Together"
-	"changenote"		"v0.2.1: lower latency (the client's item moves in backpack, counters, showcase and boxes land at once; host changes reach the client sooner). Both players need this version."
+	"changenote"		"v0.3.0: updated for game version 1.0. 1.0 content works in co-op: hidden stash, stock pages, gun order rewards and faction deals, reactor upgrades, programmable chips, ruined machines, out-of-stock sign. Both players need this version (0.2.x can't connect)."
 }
