@@ -183,6 +183,10 @@ namespace ProbablyStolenTogether.Sync
             store.trashcanInvJSON = store.EncodeItem(e.trashcan);
             store.docInvJSON = store.EncodeItem(e.dossier);
             store.cassettePlayerInvJSON = store.EncodeSaveItem("save_bag", e.cassettePlayerElement, e.cassettePlayerWindow);
+            // 1.0：垃圾场的暗藏储物箱。和存档一样，人在垃圾场时先把它收回暂存格再编码，编码完放回地上
+            HiddenStashHelper.ParkForSave();
+            try { store.dumpingGroundStashInvJSON = store.EncodeSaveItem("save_bag", e.stashHolderElement, e.stashHolderWindow); }
+            finally { HiddenStashHelper.RestoreAfterSave(); }
 
             byte[] ps = ES3.Serialize<PlayerStore>(store);
             byte[] st = ES3.Serialize<StoreStation>(StoreStation.Instance);
@@ -297,7 +301,9 @@ namespace ProbablyStolenTogether.Sync
                 // 夜间报告只在新的一天弹出。中途加入、重连时主机白天新增的几条记录不该当成早上的报告弹出来
                 // （游戏读档后看 nightLogs 是否为空来决定要不要弹报告）
                 if (_rxReason != SnapshotReason.NewDay) store.nightLogs?.Clear();
-                store.contrabandMarkupCritial = 150;
+                // 1.0：自定义难度要在读完存档后先装上，后面的倍率（违禁品加价等）都看它
+                if (store.difficultyId == "custom") CustomDifficulty.LoadRun(store.customDifficultyCode);
+                store.contrabandMarkupCritial = PlayerStore.ScaleContrabandMarkup(150);
                 StoreService.HealIntroducedAfterLoad();
                 StoreClientData.HealButcherArrestAfterLoad();
                 NetworkUpgrade.AddMissingAfterLoad();
@@ -308,37 +314,41 @@ namespace ProbablyStolenTogether.Sync
                 store.saveSlotId = CoopWorld.ClientSlotSentinel;
                 FireModHook("FireOnGameLoadedEarly");
                 if (StartingPerk.IsMinimalist() || StartingPerk.IsAscetic()) EmporiumEntry.Instance.SetSmallInv();
-                store.LoadPower();
-                StorePoster.LoadStorePoster();
-                Shotgun.LoadShotgun();
-                if (PCUIManager.Instance != null && PCUIManager.Instance.storePC != null) PCUIManager.Instance.storePC.RefreshState();
+                // 1.0 的读档每一步单独保护，一步出错只跳过这一步（和原版一样）
+                Guarded("power", store.LoadPower);
+                Guarded("store poster", StorePoster.LoadStorePoster);
+                Guarded("shotgun", Shotgun.LoadShotgun);
+                if (PCUIManager.Instance != null && PCUIManager.Instance.storePC != null) Guarded("store PC", PCUIManager.Instance.storePC.RefreshState);
                 FireModHook("FireOnGameLoadedNormal");
 
                 var e = EmporiumEntry.Instance;
-                store.DecodeSaveItem(store.mainInvJSON, e.invElement);
-                store.DecodeSaveItem(store.backInvJSON, e.backInvinvElement);
-                store.DecodeSaveItem(store.hiddenInvJSON, e.hiddenElement);
-                store.DecodeSaveItem(store.showcaseInvJSON, e.showcaseElement);
-                store.DecodeSaveItem(store.soldInvJSON, e.soldElement);
-                store.DecodeSaveItem(store.hirelingInvJSON, e.hirelingInv);
-                store.DecodeSaveItem(store.vendingMachineInvJSON, e.vendingMachineElement);
-                store.DecodeSaveItem(store.vendingFountainInvJSON, e.vendingFountainElement);
-                store.DecodeSaveItem(store.trashcanInvJSON, (GameInventory)e.trashcan.contentWindow.child);
-                store.DecodeSaveItem(store.docInvJSON, (GameInventory)e.dossier.contentWindow.child);
+                Decode(store, "main inventory", store.mainInvJSON, e.invElement);
+                Decode(store, "back room", store.backInvJSON, e.backInvinvElement);
+                Decode(store, "hidden inventory", store.hiddenInvJSON, e.hiddenElement);
+                Decode(store, "showcase", store.showcaseInvJSON, e.showcaseElement);
+                Decode(store, "sold items", store.soldInvJSON, e.soldElement);
+                Decode(store, "hirelings", store.hirelingInvJSON, e.hirelingInv);
+                Decode(store, "vending machine", store.vendingMachineInvJSON, e.vendingMachineElement);
+                Decode(store, "vending fountain", store.vendingFountainInvJSON, e.vendingFountainElement);
+                Decode(store, "trashcan", store.trashcanInvJSON, (GameInventory)e.trashcan.contentWindow.child);
+                Decode(store, "dossier", store.docInvJSON, (GameInventory)e.dossier.contentWindow.child);
+                Decode(store, "hidden stash", store.dumpingGroundStashInvJSON, e.stashHolderElement);
                 if (!string.IsNullOrEmpty(store.cassettePlayerInvJSON))
                 {
                     e.cassettePlayerElement.Expel(e.cassettePlayer);
-                    store.DecodeSaveItem(store.cassettePlayerInvJSON, e.cassettePlayerElement);
+                    Decode(store, "cassette player", store.cassettePlayerInvJSON, e.cassettePlayerElement);
                     if (e.cassettePlayerElement.childItem != null) e.cassettePlayer = e.cassettePlayerElement.childItem;
+                    else e.cassettePlayerElement.UncheckedAccept(e.cassettePlayer);
                 }
 
-                // 物品特征按 uniqueId 挂回物品（和原版一样）
+                // 物品特征按 uniqueId 挂回物品（和原版一样；1.0 起暂存格里的东西也算，"restritedMarkUp" 不再恢复）
                 var allItems = e.GetAllItems();
+                allItems.AddRange(HiddenStashHelper.GetParkedItems());
                 foreach (var item in allItems) item.RemoveAllFeature();
                 var byId = new Dictionary<int, GameItem>();
                 foreach (var item in allItems) if (!byId.ContainsKey(item.uniqueId)) byId.Add(item.uniqueId, item);
                 foreach (var f in store.savedItemFeatureList)
-                    if (byId.TryGetValue(f.parentItemUniqueId, out var owner)) owner.itemFeatures.Add(f);
+                    if (f.category != "restritedMarkUp" && byId.TryGetValue(f.parentItemUniqueId, out var owner)) owner.itemFeatures.Add(f);
                 store.savedItemFeatureList.Clear();
 
                 store.saveSlotId = CoopWorld.ClientSlotSentinel;
@@ -375,6 +385,19 @@ namespace ProbablyStolenTogether.Sync
                 StoreFlow.OnLocalWorldLoaded();
                 CoopSession.Send(new WorldReadyMsg { SnapId = id }, Delivery.Reliable);
             });
+        }
+
+        private static void Guarded(string what, Action step)
+        {
+            try { step(); }
+            catch (Exception ex) { CoopLog.Warn($"载入快照时 '{what}' 出错，跳过: {ex.Message}"); }
+        }
+
+        /// <summary>和 1.0 的 PlayerStore.DecodeSavedInventory 一样：一个格子解码出错只丢这一格。</summary>
+        private static void Decode(PlayerStore store, string what, string json, GameInventory inv)
+        {
+            try { store.DecodeSaveItem(json, inv); }
+            catch (Exception ex) { CoopLog.Warn($"载入快照时解码 '{what}' 出错，这一格没有恢复: {ex.Message}"); }
         }
 
         // ModHook 的 Fire* 是 internal 的，用 AccessTools 调用，让其他官方 mod 在客机上也能收到"读档完成"之类的事件。

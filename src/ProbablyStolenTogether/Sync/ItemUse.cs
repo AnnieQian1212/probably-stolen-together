@@ -35,6 +35,8 @@ namespace ProbablyStolenTogether.Sync
             "ingot_book", "wine_book", "exchange_directive", "expedition_log", "intel_sec", "loan_contract", "sec_card", "codebook",
             // 打开设置窗口（窗口里改的标签、按钮另外转给主机）
             "cert1", "cert2", "cert3", "cert4", "intake_hopper", "storage_coordinator", "mind_reprogrammer",
+            // 1.0：缺货告示牌、反应堆升级、可编程打印芯片（窗口里的按钮另外转给主机，见 NewMachines）
+            "sign_out_of_stock", "makeshift_reactor", "programmable_printer_chip",
             // 用过的水质试纸：再看一次结果
             "water_test_strip",
             // 化学补给箱：没解锁"退休化学家"时先在本机弹确认框，确认后再请主机拆（见 Use_ChemUnpack）
@@ -113,7 +115,7 @@ namespace ProbablyStolenTogether.Sync
                 case MachineSync.ItemActionKind.UnloadAll: it.TryUnloadAll(req.C != 0); return true;
                 case MachineSync.ItemActionKind.AppraisalEstimate: HostAppraisalEstimate(it, req.C); return true;
             }
-            return false;
+            return NewMachines.HostAction(it, req);
         }
 
         private static void HostScan(GameItem c, ScanOp op)

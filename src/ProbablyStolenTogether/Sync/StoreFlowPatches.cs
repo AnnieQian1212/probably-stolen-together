@@ -373,6 +373,35 @@ namespace ProbablyStolenTogether.Sync
         private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.NextOffer);
     }
 
+    // 1.0 的四个新按钮：柜台分页左右箭头、以货抵酬的"拿走物品"、阵营订单折扣开关
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnStockPagePrevClick))]
+    internal static class Nego_StockPrev
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.StockPrev);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.StockPrev);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnStockPageNextClick))]
+    internal static class Nego_StockNext
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.StockNext);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.StockNext);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnRewardTakeClick))]
+    internal static class Nego_RewardTake
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.RewardTake);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.RewardTake);
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.OnFactionDealToggleClick))]
+    internal static class Nego_FactionDeal
+    {
+        private static bool Prefix() => NegoGate.Before(StoreFlow.NegotiationButton.FactionDeal);
+        private static void Postfix() => NegoGate.After(StoreFlow.NegotiationButton.FactionDeal);
+    }
+
     [HarmonyPatch(typeof(NegociationUIManager), "OnRowClick")]
     internal static class Nego_Row
     {
@@ -667,7 +696,8 @@ namespace ProbablyStolenTogether.Sync
             if (!Gate.Client() && !Gate.Host()) return true;
             // 地上还有东西时原版会弹"东西会留在地上，确定离开吗"：让点回店的人自己先看到并确认，确认后才发起回店投票。
             // 以前确认框弹在执行回店的主机那边，客机发起时主机没注意就一直卡在外面
-            if (__instance.Current != null && EmporiumEntry.Instance != null && EmporiumEntry.Instance.afterhourInventory.childItems.Count > 0)
+            // 1.0：垃圾场的暗藏储物箱放在地上但不算"留在地上的东西"（和原版一样用 HasLooseItemsOnGround）
+            if (__instance.Current != null && EmporiumEntry.Instance != null && HiddenStashHelper.HasLooseItemsOnGround())
             {
                 string body = null;
                 try { body = __instance.Current.GetLeaveWarning(); } catch { }

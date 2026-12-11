@@ -10,7 +10,7 @@ namespace ProbablyStolenTogether.Net
     /// </summary>
     public static class Protocol
     {
-        public const int Version = 10;
+        public const int Version = 11;
 
         /// <summary>TCP 连接建立后双方先互发的 4 字节魔数，过滤掉不是本 mod 的连接。</summary>
         public static readonly byte[] StreamMagic = { (byte)'P', (byte)'S', (byte)'T', (byte)Version };
@@ -637,6 +637,7 @@ namespace ProbablyStolenTogether.Net
         FillStoreRequest = 67, // 电脑上交付订单：A=订单在 PlayerStore.storeRequests 里的位置
         GroupPlace = 68,     // 多选在同一个格子里整组平移：B/C=格子, S="物品 id,打包位置;..."
         SortInv = 69,        // 右键整理/撤销整理：B/C=格子, A=位（1 大的在前, 2 从后往前, 4 撤销）
+        ConfirmAnswer = 70,  // 客机回答 ConfirmAsk：A=编号, B=1 是 / 0 否
     }
 
     public sealed class RequestMsg : IMessage
@@ -683,6 +684,7 @@ namespace ProbablyStolenTogether.Net
         ScratcherOpen = 19,  // 主机替客机激活刮刮乐、重抽完了：客机打开界面，A=物品 id
         ConfirmBudget = 20,  // 客机那一轮卖东西超出顾客预算：客机弹"是否继续"，A=顾客序号
         PlaySound = 21,      // 主机执行机器操作时播的声音：S="1:id;2:id"（数字是 AudioManager.Play/Play2/Play3）
+        ConfirmAsk = 22,     // 主机替客机执行时游戏要弹"确定吗"：客机弹，A=编号, S=正文, S2="是\u0001否"（见 NewMachines.ConfirmRelay）
         TestCmd = 100,       // 开发版自动测试：主机让客机执行 S（参数 S2），A=命令编号
         TestReply = 101,     // 开发版自动测试：客机的回复，A=命令编号，S=结果，S2=状态摘要或附加信息
     }
@@ -700,6 +702,11 @@ namespace ProbablyStolenTogether.Net
         public int GunTier, GunBaseReward, GunServiceUid;
         public string GunDialog = "";
         public List<string> GunMandatory = new List<string>(), GunBonus = new List<string>();
+        // 1.0：以货抵酬、阵营订单、柜台分页
+        public bool GunItemReward, GunRewardPick, GunFactionDeal;
+        public int GunRewardAllowance;
+        public string GunFaction = "";
+        public int StockPage, StockPages;
 
         private static void PutList(NetWriter w, List<string> l) { w.Put(l?.Count ?? 0); if (l != null) foreach (var s in l) w.Put(s ?? ""); }
         private static List<string> GetList(NetReader r) { int n = r.GetInt(); var l = new List<string>(Math.Max(0, Math.Min(n, 1024))); for (int i = 0; i < n; i++) l.Add(r.GetString()); return l; }
@@ -711,6 +718,8 @@ namespace ProbablyStolenTogether.Net
             w.Put(HasBarter); w.Put(BarterFree); w.Put(BarterAcceptable); w.Put(BarterText ?? ""); w.Put(BarterSets); w.Put(BarterSetIndex);
             w.Put(HasGun); w.Put(GunBest); w.Put(GunService); w.Put(GunTier); w.Put(GunBaseReward); w.Put(GunServiceUid); w.Put(GunDialog ?? "");
             PutList(w, GunMandatory); PutList(w, GunBonus);
+            w.Put(GunItemReward); w.Put(GunRewardPick); w.Put(GunFactionDeal); w.Put(GunRewardAllowance); w.Put(GunFaction ?? "");
+            w.Put(StockPage); w.Put(StockPages);
         }
 
         public void Read(NetReader r)
@@ -720,6 +729,8 @@ namespace ProbablyStolenTogether.Net
             HasBarter = r.GetBool(); BarterFree = r.GetBool(); BarterAcceptable = r.GetBool(); BarterText = r.GetString(); BarterSets = r.GetInt(); BarterSetIndex = r.GetInt();
             HasGun = r.GetBool(); GunBest = r.GetBool(); GunService = r.GetBool(); GunTier = r.GetInt(); GunBaseReward = r.GetInt(); GunServiceUid = r.GetInt(); GunDialog = r.GetString();
             GunMandatory = GetList(r); GunBonus = GetList(r);
+            GunItemReward = r.GetBool(); GunRewardPick = r.GetBool(); GunFactionDeal = r.GetBool(); GunRewardAllowance = r.GetInt(); GunFaction = r.GetString();
+            StockPage = r.GetInt(); StockPages = r.GetInt();
         }
     }
 

@@ -126,7 +126,13 @@ namespace ProbablyStolenTogether.Sync
                 m.GunServiceUid = gun != null ? gun.uniqueId : 0;
                 m.GunMandatory = (g.mandatoryRequirements ?? new List<GunOrderRequirement>()).Select(EncodeReq).ToList();
                 m.GunBonus = (g.bonusRequirements ?? new List<GunOrderRequirement>()).Select(EncodeReq).ToList();
+                m.GunItemReward = g.isItemReward;
+                m.GunRewardPick = g.isRewardPickOpen;
+                m.GunRewardAllowance = g.rewardAllowance;
+                m.GunFaction = g.factionId ?? "";
+                m.GunFactionDeal = g.isFactionDealAccepted;
             }
+            try { m.StockPage = StockPageHelper.GetCurrentPage(c); m.StockPages = StockPageHelper.GetPageCount(c); } catch { }
             return m;
         }
 
@@ -149,6 +155,9 @@ namespace ProbablyStolenTogether.Sync
 
         // 壳以物易物：能不能接受由主机算好发来（主机那边是读柜台的闭包）
         private static bool _barterAcceptable;
+
+        // 1.0 柜台分页：分页只存在主机上（客机的货是同步来的，没经过分页），平板上的"第几页 / 共几页"用主机的
+        internal static int ClientStockPage, ClientStockPages;
         private static int _pendingServiceGun;
 
         internal static void ClientApply(CustomerStateMsg m)
@@ -213,12 +222,19 @@ namespace ProbablyStolenTogether.Sync
                             dialogText = m.GunDialog,
                             mandatoryRequirements = m.GunMandatory.Select(DecodeReq).Where(r => r != null).ToList(),
                             bonusRequirements = m.GunBonus.Select(DecodeReq).Where(r => r != null).ToList(),
+                            isItemReward = m.GunItemReward,
+                            isRewardPickOpen = m.GunRewardPick,
+                            rewardAllowance = m.GunRewardAllowance,
+                            factionId = m.GunFaction ?? "",
+                            isFactionDealAccepted = m.GunFactionDeal,
                         };
                         _pendingServiceGun = m.GunServiceUid;
                         SetServiceGun(g);
                         c.gunOrderData = g;
                     }
                     else { c.gunOrderData = null; _pendingServiceGun = 0; }
+                    ClientStockPage = m.StockPage;
+                    ClientStockPages = m.StockPages;
                 }
                 var n = NegociationUIManager.Instance;
                 if (n != null) n.RefreshUI();
@@ -327,6 +343,48 @@ namespace ProbablyStolenTogether.Sync
             if (!CoopWorld.ClientActive) return true;
             CustomerState.ClientCounterChanged(null, gameItem);
             return false;
+        }
+    }
+
+    // 1.0：后柜台的物品取消固定时游戏会把它当成刚放上来（可能开始议价、触发揭穿）。客机只刷新界面，真正的处理在主机（见 MachineSync.HostSetTag）
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.OnCounterItemPinChanged))]
+    internal static class Counter_PinChanged
+    {
+        private static bool Prefix(GameItem item, bool pinned)
+        {
+            if (!CoopWorld.ClientActive) return true;
+            // 和游戏一样只管后柜台上的；固定或者没有顾客时只刷新平板
+            var e = EmporiumEntry.Instance;
+            var n = NegociationUIManager.Instance;
+            if (item == null || e == null || n == null || item.parentInventory != e.backInvinvElement) return false;
+            if (pinned || PlayerStore.Instance.currentClientInstance == null)
+            {
+                try { n.RefreshUI(); } catch (Exception ex) { CoopLog.Warn("刷新交易平板出错: " + ex.Message); }
+                return false;
+            }
+            CustomerState.ClientCounterChanged(item, null);
+            return false;
+        }
+    }
+
+    // 1.0 柜台分页：客机的平板显示主机的页数和当前页
+    [HarmonyPatch(typeof(StockPageHelper), nameof(StockPageHelper.GetPageCount))]
+    internal static class Stock_PageCount
+    {
+        private static void Postfix(StoreClient storeClient, ref int __result)
+        {
+            if (CoopWorld.ClientActive && storeClient != null && ReferenceEquals(storeClient, PlayerStore.Instance?.currentClientInstance?.GetClientBlueprint()))
+                __result = CustomerState.ClientStockPages;
+        }
+    }
+
+    [HarmonyPatch(typeof(StockPageHelper), nameof(StockPageHelper.GetCurrentPage))]
+    internal static class Stock_CurrentPage
+    {
+        private static void Postfix(StoreClient storeClient, ref int __result)
+        {
+            if (CoopWorld.ClientActive && storeClient != null && ReferenceEquals(storeClient, PlayerStore.Instance?.currentClientInstance?.GetClientBlueprint()))
+                __result = CustomerState.ClientStockPage;
         }
     }
 

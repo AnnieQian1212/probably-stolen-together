@@ -1218,7 +1218,8 @@ namespace ProbablyStolenTogether.Sync
         // 游戏的做法是先把一组物品全部移出，再一件件放到新位置。以前客机把这拆成一件件的移动请求，主机逐件检查时被同组里
         // 还没挪走的物品挡住，只挪了一部分；客机这边移出的物品又被当成幽灵删掉、整件重建，会卡一下。现在整组交给主机做。
 
-        internal static void ClientGroupPlace(GameInventory inv, List<GameItemElement> items, int dx, int dy)
+        /// <param name="target">游戏算出的每件物品的新形状（1.0 起整组可以旋转，见 ItemMultiSelectHandler.FormationShape）；算不出来时按平移算</param>
+        internal static void ClientGroupPlace(GameInventory inv, List<GameItemElement> items, int dx, int dy, Func<GameItemElement, GridShape> target)
         {
             var r = CoopWorld.RefOf(inv);
             if (!r.IsValid || items == null) return;
@@ -1226,8 +1227,20 @@ namespace ProbablyStolenTogether.Sync
             foreach (var it in items)
             {
                 if (it == null || it.IsDestroyed()) continue;
-                CoopWorld.ReadPos(it, out int x, out int y, out int o, out bool f);
-                parts.Add(it.uniqueId + "," + RequestMsg.PackPos(x + dx, y + dy, o, f));
+                GridShape shape = null;
+                try { shape = target?.Invoke(it); } catch { }
+                int x, y, o; bool f;
+                if (shape != null)
+                {
+                    var b = new GridShapeBuilder(shape);
+                    x = b.minX; y = b.minY; o = b.orientation; f = b.flipped;
+                }
+                else
+                {
+                    CoopWorld.ReadPos(it, out x, out y, out o, out f);
+                    x += dx; y += dy;
+                }
+                parts.Add(it.uniqueId + "," + RequestMsg.PackPos(x, y, o, f));
             }
             if (parts.Count > 0) CoopWorld.SendRequest(RequestKind.GroupPlace, b: r.Kind, c: r.Owner, s: string.Join(";", parts));
         }
@@ -1503,10 +1516,14 @@ namespace ProbablyStolenTogether.Sync
     [HarmonyPatch(typeof(ItemMultiSelectHandler), "CommitPrecisePlacement")]
     internal static class Items_GroupPlace
     {
-        private static bool Prefix(GameInventory inventory, int deltaX, int deltaY, List<GameItemElement> ___selectedItems)
+        // 1.0：整组拖动时可以旋转整组（formationTurns），新位置由游戏的 FormationShape 算
+        private static readonly System.Reflection.MethodInfo FormationShape = AccessTools.Method(typeof(ItemMultiSelectHandler), "FormationShape");
+
+        private static bool Prefix(ItemMultiSelectHandler __instance, GameInventory inventory, int deltaX, int deltaY, List<GameItemElement> ___selectedItems)
         {
             if (!ItemSync.ClientInterceptsMoves) return true;
-            ItemSync.ClientGroupPlace(inventory, ___selectedItems, deltaX, deltaY);
+            ItemSync.ClientGroupPlace(inventory, ___selectedItems, deltaX, deltaY,
+                el => FormationShape?.Invoke(__instance, new object[] { el, deltaX, deltaY }) as GridShape);
             return false;
         }
     }

@@ -197,6 +197,9 @@ nego_confirm_no,取消
 nego_switch_offer,换一个报价
 # {0} 物品名
 nego_pick_item,选中 {0}
+nego_stock_page,翻页
+nego_reward_take,拿走物品
+nego_faction_deal,切换阵营折扣
 # {0} 出售/收购（游戏议价标题里冒号前那段）  {1} 议价方式  {2} 百分比。例如：出售（提供折扣10%）
 nego_bargain,{0}（{1}{2}%）
 # 议价标题里没有冒号时（勒索、威胁）。{0} 议价方式  {1} 百分比

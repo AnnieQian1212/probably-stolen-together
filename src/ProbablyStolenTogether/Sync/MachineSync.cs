@@ -342,6 +342,13 @@ namespace ProbablyStolenTogether.Sync
             OutletRun = 11,        // 出料斗"立即转移"
             UnloadAll = 12,        // 右键"全部取出"：C=1 跳过固定的
             AppraisalEstimate = 13,// 鉴定服务估价：C=价格
+            // 1.0（见 NewMachines）
+            ReactorSpend = 14,     // 反应堆升级窗口点节点：S=节点 id
+            ChipActivate = 15,     // 可编程打印芯片启用配方：S=配方 id
+            ChipDelete = 16,       // 可编程打印芯片删除配方：S=配方 id
+            ChipScanAll = 17,      // 可编程打印芯片"扫描全部"
+            RuinedPopulate = 18,   // 废墟机器第一次打开，生成零件
+            StashOpen = 19,        // 隐藏储物箱第一次打开，生成战利品
         }
 
         /// <summary>"使用"这件物品是否交给主机（0.2.0 起默认交给主机，只打开本机界面的留在本地，见 ItemUse.ActivateOnHost）。</summary>
@@ -379,6 +386,8 @@ namespace ProbablyStolenTogether.Sync
                 case "PINNED_TAG": case "LAMP_TARGET_TAG": case "CURRENT_BOOK_PAGE": case "OPENED_TAG": return true;
                 // 工具在客机本地用时改的：蓝标签机的自定义名字、X 光扫过的补给箱、AquaScan 上次扫描结果
                 case "CUSTOM_NAME_TAG": case "LOOT_CRATE_SCANNED_TAG": case "LAST_SCAN_RESULT_TAG": return true;
+                // 1.0：缺货告示牌的设置窗口（客机本机打开，关掉的商人列表存在这个标签里）
+                case "OUT_OF_STOCK_SIGN_OFF_STRING": return true;
             }
             return false;
         }
@@ -407,6 +416,8 @@ namespace ProbablyStolenTogether.Sync
             var v = payload.Substring(cut + 1).Split('\u0001');
             if (v.Length < 7) return;
             var inv = System.Globalization.CultureInfo.InvariantCulture;
+            // 1.0：固定 / 取消固定要走游戏的 SetPinned（后柜台的物品取消固定时游戏会当成刚放上来，开始议价）
+            if (tag == "PINNED_TAG") { ItemPinHelper.SetPinned(item, v[0] == "1"); return; }
             item.ModifyTag(tag, s =>
             {
                 if (int.TryParse(v[1], out int i)) s.SetInt(i);
@@ -646,6 +657,7 @@ namespace ProbablyStolenTogether.Sync
         internal static void AfterStateApplied(GameItem item)
         {
             if (item == null) return;
+            NewMachines.AfterStateApplied(item);
             PixelWindow window;
             PixelElement root;
             try { window = item.contentWindow; root = window?.childElement; }

@@ -202,7 +202,7 @@ namespace ProbablyStolenTogether.Sync
         {
             try
             {
-                if (EmporiumEntry.Instance == null || EmporiumEntry.Instance.afterhourInventory.childItems.Count == 0) return null;
+                if (EmporiumEntry.Instance == null || !HiddenStashHelper.HasLooseItemsOnGround()) return null;
                 string w = null;
                 try { w = MapUIManager.Instance?.Current?.GetLeaveWarning(); } catch { }
                 return string.IsNullOrEmpty(w) ? LocHelper.GetLocalizedMechanic("afterhour_items_lost_warning") : w;

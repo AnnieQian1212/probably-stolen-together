@@ -37,6 +37,16 @@ namespace ProbablyStolenTogether.Sync
         }
     }
 
+    /// <summary>
+    /// 1.0 的结局表：其他 mod 注册的结局可以带"触发时执行"的动作（原版结局没有）。客机照着显示结局时不再执行一次，
+    /// 动作的结果由主机同步过来。
+    /// </summary>
+    [HarmonyPatch(typeof(GameEnding), nameof(GameEnding.RunOnTriggered))]
+    internal static class GameOver_OnTriggered
+    {
+        private static bool Prefix() => !CoopWorld.IsClientWorld;
+    }
+
     /// <summary>客机照着显示结局时不再上报一次统计（主机已经报过了）。</summary>
     [HarmonyPatch(typeof(EmporiumAnalytics), nameof(EmporiumAnalytics.TrackGameOver))]
     internal static class GameOver_Analytics

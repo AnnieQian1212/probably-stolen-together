@@ -234,9 +234,10 @@
 
 ## 16. 游戏版本号
 
-- `Application.version` = "0.46D"，官方 mod 系统的兼容检查也用它（ModUIManager.cs:876、ModTrust.cs:153）
-- `PlayerStore.VERSION_NUMBER = "VERSION 100-Rev13"`（:219），主菜单显示用，也存进存档的 `saveVersion`
-- 还可以对比 Steam 的 build id（本机是 26525552）
+- 2026-12-11 起游戏是 **1.0.1.5**（Steam build 27316719）。0.46D 时 `Application.version` = "0.46D"、`VERSION_NUMBER = "VERSION 100-Rev13"`
+- 1.0 起官方 mod 系统的版本检查用 `ModGameVersion.Current`（写死 "1.0.1.5"）：manifest 的 `<GameVersions>` 里写 "1.0.1.5" 或 "1.0.1"（前缀匹配）算覆盖；0 开头的旧版本号算"1.0 以前的编号，忽略"；不接受开区间。只影响 mod 列表里的颜色和"版本不符"提示，不拦加载
+- `PlayerStore.GAME_VERSION = "1.0.1.5"`、`VERSION_NUMBER = "VERSION 101-Rev5"`，主菜单显示用，也存进存档的 `saveVersion`
+- 1.0 的 manifest 还能写 `<Builds><Build><MinGameVersion>…</MinGameVersion><Folder>…</Folder>…`，按游戏版本选不同的 DLL（本 mod 没用）
 
 ## 17. 官方 mod 系统、MelonLoader、Steam
 
@@ -253,6 +254,7 @@
   - **不受影响**：`CreateLobby/JoinLobby/SetLobbyData`、`SetRichPresence`、`GetPersonaName`、`ActivateGameOverlay`、`ActivateGameOverlayToUser`、`ActivateGameOverlayToWebPage`、`SteamNetworkingSockets.*`、`SteamNetworkingMessages.*`、`SteamNetworkingUtils.*`、`Callback<T>`
   - **风险**：如果被拦的调用发生在官方 mod 的栈帧里（比如在它的 ModHook 回调中），那个 mod 会被永久停用。所以 `ModSteamGuard.GuardedCount > 0` 时**绝不能调用被拦的接口**
 - 开发者控制台：Quantum Console，只有游戏目录有 `dev.txt` 时才启用；有用的命令有 `mod-steam-guard`、`mod-scan`
+- **1.0.1.5 的变化**（2026-12-11 对比）：创意工坊 mod 用 network 不再需要开发者认证（`WORKSHOP_VERIFIED_ONLY_CAPABILITIES` 标了"2026-11-09 撤销，永远 false"）；新增 `window` 权限（低风险）；`ModSteamGuard` 不再拦 `Application.OpenURL`，新拦了控制台的 `QuantumConsoleProcessor.InvokeCommand`；`ModHook` 新增 `OnGameOver(endingId)`；同 ID 的本地 mod 和创意工坊 mod 同时存在时用本地的，创意工坊那份跳过
 
 **和 MelonLoader 共存**
 - 可以共存，Mods 文件夹互不干扰
@@ -264,3 +266,21 @@
 - `SteamManager`（level0 预置，`DontDestroyOnLoad`）：`RestartAppIfNecessary(4348910)` → `SteamAPI.Init`；`Update` 里每帧 `SteamAPI.RunCallbacks`（:118-124），所以我们注册的 `Callback<T>` 能直接收到
 - 游戏自己用到的 Steam 功能：成就、语言、创意工坊、网页叠加层、鉴权票据。**没有用 rich presence、大厅、好友邀请或 P2P**，不会和我们冲突
 - Steamworks.NET 版本 2025.163（SDK 1.63），在 `Managed\com.rlabrecque.steamworks.net.dll`，mod 直接引用它
+
+## 18. 1.0 新内容（2026-12-11 对比 0.46D，路径在 ps-decompiled\Assembly-CSharp\）
+
+和联机有关的几处，以及 mod 怎么处理（SPEC 修改记录第 119 条）：
+
+- **读档**：`PlayerStore.LoadGame` 每一步包在 `GuardedLoadStep` 里，出错跳过不中断；新增自定义难度（`CustomDifficulty.LoadRun(customDifficultyCode)`）、违禁品加价（`ScaleContrabandMarkup`）、隐藏储物箱（`dumpingGroundStashInvJSON`）。mod 的快照照这个顺序载入
+- **隐藏储物箱**（`HiddenStashHelper`）：在垃圾场拾荒时有概率发现（`RollDiscovery`，只在主机）；用材料修 4 次才能打开；第一次打开生成战利品（`OnOpened`，私有）。在垃圾场时摆在地上（`afterhourInventory` 右下角），离开时收进 `EmporiumEntry.stashHolderElement`（`Park`），到达时摆回（`OnArriveDumpingGround`，两边都会跑）。存档前临时收起（`ParkForSave`/`RestoreAfterSave`）。mod 把存放处作为第 22 号固定格子同步，战利品只在主机生成。地上"有没有东西"用 `HasLooseItemsOnGround`（不算储物箱）
+- **柜台分页**（`StockPageHelper`）：卖家的货放不下前柜台时分页，没显示的页放在临时格子里（不同步，翻页时主机那边物品进出前柜台，客机跟着增删）。平板上的翻页按钮 `OnStockPagePrevClick/NextClick`
+- **枪匠订单**：`GunOrderData` 新增以货抵酬（`isItemReward`、`isRewardPickOpen`、`rewardAllowance`，平板"拿走物品" `OnRewardTakeClick` → `GunOrderItemReward.TakeItems`）和阵营订单（`factionId`、`isFactionDealAccepted`，开关 `OnFactionDealToggleClick`）
+- **固定物品**：`ItemPinHelper.SetPinned` 会调 `PlayerStore.OnCounterItemPinChanged`，后柜台上自己的东西取消固定时当成刚放上去（可能开始议价）
+- **确认框**：`MachineHelper.SetupCancelAction`（打印机、DNA 操作机右键取消正在做的活）、`RuinedMachineHelper.RequestDismantle`（拆还有东西的废墟机器）都先弹 `GenericConfirmationUIManager.OpenPanel`
+- **只在本机打开的窗口**：缺货告示牌（`OutOfStockSignHelper`，改的是标签 `OUT_OF_STOCK_SIGN_OFF_STRING`，主机生成顾客时读）、反应堆升级（`ReactorUpgradeWindow`，点节点 `ReactorUpgradeGraph.Spend`）、可编程打印芯片（`ProgrammableChipHelper` 的 Activate/Delete/ScanAllOwned）
+- **废墟机器**（`RuinedMachineHelper`）：第一次打开窗口时生成零件（`PopulateSection`，带随机）；拿走零件会触发防拆装置（`MarkTampered`、`FireAntiTampers` 毁掉相连的零件）
+- **搅拌机自动搅拌**（`MachineBlender.OnItemInserted`）：放进东西就搅拌，和饲料机一样只该在主机发生
+- **多选拖动整组旋转**：`ItemMultiSelectHandler.FormationShape`（私有）给出旋转后每件的位置
+- **结局表**（`GameEnding`）：其他 mod 注册的结局可以带 `RunOnTriggered`
+- 只在夜里运行的新机器（弹药压制机、回收机、拆解机、重新包装机、材料压实机等）、模块编程器、反应堆充能都在主机，换日快照带过去
+- 不要给 `ChemicalHelper`、`WaterHelper.IsEmpty/IsWet/GetTotalVolume`、`Liquid` 打补丁：`ChemicalHelper.IsReactionSkipAllowed` 发现这些方法上有任何 Harmony 补丁就关掉"静置容器跳过反应"的优化，夜里化学模拟会变慢

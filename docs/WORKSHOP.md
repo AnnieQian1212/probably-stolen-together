@@ -26,6 +26,17 @@ Trading, bargaining, machines, phone calls and trips outside are shared, and big
 Both subscribe, the host picks Co-op → Host a room in the main menu, and the friend joins through the Steam friends list.
 ```
 
+## 更新说明 v0.3.0
+
+```
+v0.3.0
+- Updated for game version 1.0.
+- 1.0 content works in co-op: hidden stash, stock pages, gun order rewards and faction deals, reactor upgrades, programmable chips, ruined machines, out-of-stock sign.
+- Both players need this version to connect (0.2.x can't connect).
+```
+
+（中文：跟进游戏 1.0；1.0 的新内容联机能用：隐藏储物箱、柜台翻页、枪匠以货抵酬和阵营订单、反应堆升级、可编程打印芯片、废墟机器、缺货告示牌。两个人都要更新到这个版本才能连上，0.2.x 连不上。）
+
 ## 更新说明 v0.2.1
 
 ```

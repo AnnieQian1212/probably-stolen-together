@@ -156,6 +156,7 @@ namespace ProbablyStolenTogether.Debugging
                         case "direct": yield return DirectTests(); break;
                         case "scanners": yield return ScannerHopperTests(); break;
                         case "customers": yield return SpecialCustomerTests(); break;
+                        case "v101": yield return V101Tests(); break;
                         case "gameover": yield return GameOverTest(); break;
                         default: Log("不认识的步骤 " + step); break;
                     }
@@ -244,6 +245,7 @@ namespace ProbablyStolenTogether.Debugging
                 yield return LatencyTest();
                 yield return DirectTests();
                 yield return ScannerHopperTests();
+                yield return V101Tests();
                 yield return SpecialCustomerTests();
 
                 // ── 关店投票（客机发起，主机自动同意） ──
@@ -854,6 +856,111 @@ namespace ProbablyStolenTogether.Debugging
             yield return Delay(1.5f);
         }
 
+        /// <summary>1.0：反应堆升级窗口、废墟机器第一次打开、拆废墟机器的确认框弹在客机、隐藏储物箱（同步、修好解锁、第一次打开的战利品）。</summary>
+        private static IEnumerator V101Tests()
+        {
+            Log("── 1.0 新机器 ──");
+
+            // 反应堆升级：窗口在客机本地打开，点节点由主机执行
+            var reactor = SpawnOwned("makeshift_reactor");
+            ReactorUpgradeGraph.Node node = null;
+            if (reactor != null)
+            {
+                ReactorUpgradeGraph.AddPoint(reactor);
+                node = ReactorUpgradeGraph.Nodes.FirstOrDefault(n => ReactorUpgradeGraph.CanSpend(reactor, n));
+            }
+            Record("主机放一台反应堆、给一个升级点（测试用）", reactor != null && node != null, node?.id ?? "没有能点的节点");
+            if (reactor != null && node != null)
+            {
+                int before = ReactorUpgradeGraph.GetLevel(reactor, node);
+                yield return Delay(2.5f);
+                yield return ClientDo("reactorspend", $"{reactor.uniqueId},{node.id}");
+                Record("客机打开反应堆升级窗口：在客机本地打开", LastReply?.S2 == "local", LastReply?.S2 ?? "(客机没回复)");
+                yield return Wait(() => ReactorUpgradeGraph.GetLevel(reactor, node) > before, 6f);
+                Record("客机点反应堆升级节点：主机上升级了", ReactorUpgradeGraph.GetLevel(reactor, node) > before, $"等级 {before} → {ReactorUpgradeGraph.GetLevel(reactor, node)}");
+                yield return Converge("反应堆升级后两边一致", 15f);
+            }
+            if (reactor != null) { try { reactor.Destroy(); } catch { } }
+
+            // 废墟机器：客机第一次打开，零件由主机生成
+            var machine = SpawnOwned("ruined_machine_small");
+            Record("主机放一台小的废墟机器（测试用）", machine != null, "");
+            GameItem welder = null;
+            if (machine != null)
+            {
+                var ext = CoopWorld.ContentsOf(machine).OfType<GameGridInventory>().FirstOrDefault(gr => gr.identifier == "rm_external_grid");
+                yield return Delay(2.5f);
+                yield return ClientDo("opencb", machine.uniqueId.ToString());
+                yield return Wait(() => machine.IsTag("RUINED_MACHINE_POPULATED_TAG") && ext != null && ext.childItems.Count > 0, 8f);
+                Record("客机第一次打开废墟机器：零件由主机生成", machine.IsTag("RUINED_MACHINE_POPULATED_TAG") && ext != null && ext.childItems.Count > 0,
+                    $"零件 {ext?.childItems.Count ?? -1}，客机 {LastReply?.S} {LastReply?.S2}");
+                yield return Converge("废墟机器打开后两边一致", 15f);
+
+                // 拆：里面还有没打开的部分，游戏先问"确定吗"，这个框应该弹在客机上
+                welder = SpawnOwned("welder");
+                if (welder != null)
+                {
+                    yield return Delay(2.5f);
+                    yield return ClientDo("usetool", $"{welder.uniqueId},{machine.uniqueId}");
+                    bool shown = false;
+                    for (int i = 0; i < 8 && !shown; i++)
+                    {
+                        yield return Delay(0.75f);
+                        yield return ClientDo("confirmstate");
+                        shown = (LastReply?.S2 ?? "").StartsWith("open");
+                    }
+                    var gcu = GenericConfirmationUIManager.Instance;
+                    bool hostShown = gcu != null && gcu.panel != null && gcu.panel.activeSelf;
+                    Record("客机用焊枪拆废墟机器：确认框弹在客机上，主机上没弹", shown && !hostShown, $"客机 {LastReply?.S2}，主机 {(hostShown ? "弹了" : "没弹")}");
+                    if (shown)
+                    {
+                        int mid = machine.uniqueId;
+                        yield return ClientDo("confirmyes");
+                        yield return Wait(() => CoopWorld.FindItem(mid) == null, 8f);
+                        Record("客机在确认框里点\"是\"：主机拆掉了废墟机器", CoopWorld.FindItem(mid) == null, "");
+                        yield return Converge("拆废墟机器后两边一致", 15f);
+                    }
+                    else if (hostShown) gcu.ClosePanel();
+                }
+                else Record("主机放一把焊枪（测试用）", false, "造不出或放不下");
+            }
+            foreach (var it in new[] { machine, welder })
+                if (it != null && CoopWorld.FindItem(it.uniqueId) != null) { try { it.Destroy(); } catch { } }
+
+            // 隐藏储物箱：不在垃圾场时收在存放处（1.0 新加的固定格子），两边都要有；修好后客机能打开；第一次打开的战利品由主机生成
+            var ee = EmporiumEntry.Instance;
+            GameItem stash = ee.stashHolderElement.childItems.FirstOrDefault(HiddenStashHelper.IsStash)
+                ?? ee.afterhourInventory.childItems.FirstOrDefault(HiddenStashHelper.IsStash);
+            if (stash == null && HiddenStashHelper.Discover())
+                stash = ee.stashHolderElement.childItems.FirstOrDefault(HiddenStashHelper.IsStash);
+            Record("主机有一个隐藏储物箱（测试用）", stash != null, stash != null ? $"#{stash.uniqueId} 在 {CoopWorld.RefOf(stash.parentInventory)}" : "找不到也造不出");
+            if (stash != null)
+            {
+                yield return Delay(2.5f);
+                yield return ClientDo("stash");
+                Record("客机那边也有这个储物箱", (LastReply?.S2 ?? "").StartsWith(stash.uniqueId + "|"), LastReply?.S2 ?? "(客机没回复)");
+                if (!HiddenStashHelper.IsRepaired(stash))
+                {
+                    stash.ModifyTag("HIDDEN_STASH_REPAIR_COUNT_INT", s => s.Enable().SetInt(HiddenStashHelper.REPAIR_SCRAP_NEEDED));
+                    if (stash.contentWindow != null) stash.contentWindow.isLocked = false;
+                    ItemSync.MarkDirty(stash);
+                    yield return Delay(2.5f);
+                    yield return ClientDo("stash");
+                    Record("主机修好储物箱后客机那边能打开了", (LastReply?.S2 ?? "").Contains("|open|"), LastReply?.S2 ?? "");
+                }
+                if (!stash.IsTag("HIDDEN_STASH_LOOTED_TAG"))
+                {
+                    var sinv = stash.contentWindow?.child as GameInventory;
+                    yield return ClientDo("opencb", stash.uniqueId.ToString());
+                    yield return Wait(() => stash.IsTag("HIDDEN_STASH_LOOTED_TAG") && sinv != null && sinv.childItems.Count >= 4, 8f);
+                    Record("客机第一次打开储物箱：战利品由主机生成", stash.IsTag("HIDDEN_STASH_LOOTED_TAG") && sinv != null && sinv.childItems.Count >= 4,
+                        $"里面 {sinv?.childItems.Count ?? -1} 件，客机 {LastReply?.S}");
+                    yield return Converge("打开储物箱后两边一致", 15f);
+                }
+            }
+            yield return Delay(1.5f);
+        }
+
         // 交易平板内部的字段（测试读按钮状态、确认框、选中的物品用）
         private static readonly System.Reflection.FieldInfo NegoPrimary = HarmonyLib.AccessTools.Field(typeof(NegociationUIManager), "primaryButton");
         private static readonly System.Reflection.FieldInfo NegoSecondary = HarmonyLib.AccessTools.Field(typeof(NegociationUIManager), "secondaryButton");
@@ -1360,6 +1467,12 @@ namespace ProbablyStolenTogether.Debugging
                 yield return ClientDo("bell");
                 yield return Wait(() => PlayerStore.Instance.currentClientInstance != null, 25f);
             }
+            // 当天的顾客已经来完了（前面的交易测试叫走了很多位，有的存档一天来的人少）：主机直接叫一位拾荒者
+            if (PlayerStore.Instance.currentClientInstance == null && PlayerStore.Instance.storeState == PlayerStore.StoreState.OPEN)
+            {
+                Log("按铃没人来（门外没人排队），主机直接叫来一位拾荒者（测试用）");
+                yield return CallCustomer(StoreClientList.CreateScavGeneral());
+            }
             yield return Delay(3f);
         }
 
@@ -1680,8 +1793,14 @@ namespace ProbablyStolenTogether.Debugging
                 string hp = PocketSummary();
                 yield return ClientDo("pockets");
                 Record("外出时两边的口袋和背包一样", LastReply?.S2 == hp, $"主机 {hp} / 客机 {LastReply?.S2}");
+                var groundStash = EmporiumEntry.Instance.afterhourInventory.childItems.FirstOrDefault(HiddenStashHelper.IsStash);
+                if (groundStash != null)
+                {
+                    yield return ClientDo("stash");
+                    Record("到垃圾场后隐藏储物箱摆在地上，两边是同一个", LastReply?.S2?.StartsWith(groundStash.uniqueId + "|ground|") == true, LastReply?.S2 ?? "");
+                }
                 yield return ClientDo("scavenge");
-                yield return Wait(() => EmporiumEntry.Instance.afterhourInventory.childItems.Count > 0, 10f);
+                yield return Wait(HiddenStashHelper.HasLooseItemsOnGround, 10f);
                 yield return Delay(2f);
                 yield return ClientDo("grabscav");
                 string g = LastReply?.S ?? "";
@@ -2302,6 +2421,51 @@ namespace ProbablyStolenTogether.Debugging
                             break;
                         }
                     case "health": extra = PlayerStore.Instance.healthData.isWoundStable ? "stable" : "unstable"; break;
+                    // 1.0
+                    case "reactorspend":
+                        {
+                            var p = arg.Split(',');
+                            var it = CoopWorld.FindItem(int.Parse(p[0]));
+                            var node = ReactorUpgradeGraph.Find(p[1]);
+                            if (it == null || node == null) { result = "找不到物品或节点"; break; }
+                            extra = ItemUse.ActivateOnHost(it) ? "host" : "local";
+                            ReactorUpgradeGraph.Spend(it, node);
+                            break;
+                        }
+                    case "opencb":
+                        {
+                            // 只跑窗口的打开回调（废墟机器、隐藏储物箱第一次打开时生成东西），不真的打开窗口，主机不会跟着打开
+                            var it = CoopWorld.FindItem(int.Parse(arg));
+                            if (it?.contentWindow == null) { result = "找不到物品或窗口"; break; }
+                            it.contentWindow.openCallback?.Invoke();
+                            extra = it.IsTag("RUINED_MACHINE_POPULATED_TAG") ? "populated-tag" : "-";
+                            break;
+                        }
+                    case "usetool":
+                        {
+                            var p = arg.Split(',');
+                            var tool = CoopWorld.FindItem(int.Parse(p[0]));
+                            var target = CoopWorld.FindItem(int.Parse(p[1]));
+                            if (tool == null || target == null) { result = "找不到物品"; break; }
+                            tool.Target(target);
+                            break;
+                        }
+                    case "confirmstate":
+                        {
+                            var gcu = GenericConfirmationUIManager.Instance;
+                            extra = gcu != null && gcu.panel != null && gcu.panel.activeSelf ? "open|" + (gcu.bodyTMP != null ? gcu.bodyTMP.text : "") : "closed";
+                            break;
+                        }
+                    case "confirmyes": GenericConfirmationUIManager.Instance?.ConfirmButtonPressed(); break;
+                    case "stash":
+                        {
+                            var e2 = EmporiumEntry.Instance;
+                            var s = e2.stashHolderElement.childItems.FirstOrDefault(HiddenStashHelper.IsStash);
+                            string where = "holder";
+                            if (s == null) { s = e2.afterhourInventory.childItems.FirstOrDefault(HiddenStashHelper.IsStash); where = "ground"; }
+                            extra = s == null ? "none" : $"{s.uniqueId}|{where}|{(s.contentWindow != null && s.contentWindow.isLocked ? "locked" : "open")}|{(s.IsTag("HIDDEN_STASH_LOOTED_TAG") ? "looted" : "new")}";
+                            break;
+                        }
                     case "rep":
                         {
                             var r = PlayerStore.Instance.storeReputations?.FirstOrDefault(x => x != null && x.factionId == arg);
@@ -2665,9 +2829,8 @@ namespace ProbablyStolenTogether.Debugging
                         {
                             // 拿地上第一件东西，按游戏放东西的方式（SlotMarker.TryAcceptOnce）放进背包，没有背包就放口袋
                             var e2 = EmporiumEntry.Instance;
-                            var ground = e2.afterhourInventory.childItems;
-                            if (ground.Count == 0) { result = "地上没有东西"; break; }
-                            var pick = ground[0];
+                            var pick = e2.afterhourInventory.childItems.FirstOrDefault(x => x != null && !HiddenStashHelper.IsStash(x));
+                            if (pick == null) { result = "地上没有东西"; break; }
                             var targets = new List<GameInventory>();
                             var bag = e2.afterhourPocketSlotInvBackpack.childItems.Count > 0 ? e2.afterhourPocketSlotInvBackpack.childItems[0] : null;
                             if (bag != null) targets.AddRange(CoopWorld.ContentsOf(bag));

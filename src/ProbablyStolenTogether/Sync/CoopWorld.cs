@@ -137,7 +137,9 @@ namespace ProbablyStolenTogether.Sync
             // 2026-11-24 补上：外出时的左口袋、背包格、右口袋（以前没同步，客机看不到背包、拾荒的东西拖不进去），
             // 博士那里摆后仓东西的柜台格，还有店里几个漏掉的格子
             InvPocketLeft = 13, InvPocketBackpack = 14, InvPocketRight = 15, InvBackCounter = 16, InvDoc = 17,
-            InvDrain = 18, InvFaucet = 19, InvBazarLeft = 20, InvTrashcan = 21;
+            InvDrain = 18, InvFaucet = 19, InvBazarLeft = 20, InvTrashcan = 21,
+            // 1.0：离开垃圾场时隐藏储物箱收进这里（不在地上），下次到垃圾场再摆回地上
+            InvStashHolder = 22;
 
         public static IEnumerable<(InvRef, GameInventory)> FixedInventories()
         {
@@ -164,6 +166,7 @@ namespace ProbablyStolenTogether.Sync
             yield return (new InvRef(InvFaucet), e.faucetElement);
             yield return (new InvRef(InvBazarLeft), e.bazarLeftinvElement);
             yield return (new InvRef(InvTrashcan), e.trashcanInvElement);
+            yield return (new InvRef(InvStashHolder), e.stashHolderElement);
         }
 
         /// <summary>

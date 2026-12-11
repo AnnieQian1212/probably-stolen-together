@@ -244,6 +244,7 @@ namespace ProbablyStolenTogether.Sync
                         case RequestKind.FillStoreRequest: PlayerMirror.HostFillRequest(req.A); break;
                         case RequestKind.GroupPlace: ItemSync.HostGroupPlace(req); break;
                         case RequestKind.SortInv: ItemSync.HostSort(req); break;
+                        case RequestKind.ConfirmAnswer: using (MachineSync.CaptureSounds()) ConfirmRelay.HostAnswer(req); break;
                         case RequestKind.Report: using (CoopWorld.Apply()) StoreSecButton.Instance?.OnClick(); break;
                         case RequestKind.Shotgun: HostShotgun(req.A != 0); break;
                         case RequestKind.ShotgunFire: HostFire(); break;
@@ -301,6 +302,8 @@ namespace ProbablyStolenTogether.Sync
                     PlayerMirror.ClientNotify(m.S, m.S2); break;
                 case EventKind.ConfirmBudget:
                     CustomerState.ClientShowConfirm(m.A); break;
+                case EventKind.ConfirmAsk:
+                    ConfirmRelay.ClientShow(m.A, m.S, m.S2); break;
                 case EventKind.PlaySound:
                     MachineSync.ClientPlaySounds(m.S); break;
                 case EventKind.ScratcherOpen:
@@ -602,6 +605,8 @@ namespace ProbablyStolenTogether.Sync
         public enum NegotiationButton
         {
             SellAll = 1, BuyAll = 2, Wholesale = 3, OfferAccept = 4, ConfirmYes = 5, ConfirmNo = 6, PrevOffer = 7, NextOffer = 8, Row = 9,
+            // 1.0：货太多时柜台分页的左右箭头、枪匠订单"以货抵酬"的"拿走物品"、阵营订单的"给 25% 折扣"开关
+            StockPrev = 10, StockNext = 11, RewardTake = 12, FactionDeal = 13,
         }
 
         private static int _negotiationOwner; // 0 = 无人
@@ -668,12 +673,18 @@ namespace ProbablyStolenTogether.Sync
                 case NegotiationButton.PrevOffer:
                 case NegotiationButton.NextOffer: return L.T("nego_switch_offer");
                 case NegotiationButton.Row: return L.T("nego_pick_item", extra);
+                case NegotiationButton.StockPrev:
+                case NegotiationButton.StockNext: return L.T("nego_stock_page");
+                case NegotiationButton.RewardTake: return L.T("nego_reward_take");
+                case NegotiationButton.FactionDeal: return L.T("nego_faction_deal");
                 default: return b.ToString();
             }
         }
 
         /// <summary>这个按钮算不算"开始这一轮议价"（之后对方就不能按交易按钮了）。只在列表里选物品不算。</summary>
-        internal static bool ClaimsNegotiation(NegotiationButton b) => b != NegotiationButton.Row && b != NegotiationButton.ConfirmNo;
+        /// 柜台翻页只是看下一批货（由主机翻，两边柜台一样），也不算。
+        internal static bool ClaimsNegotiation(NegotiationButton b) =>
+            b != NegotiationButton.Row && b != NegotiationButton.ConfirmNo && b != NegotiationButton.StockPrev && b != NegotiationButton.StockNext;
 
         private static readonly AccessTools.FieldRef<NegociationUIManager, GameItem> SelectedItem = AccessTools.FieldRefAccess<NegociationUIManager, GameItem>("selectedItem");
 
@@ -707,6 +718,13 @@ namespace ProbablyStolenTogether.Sync
                 case NegotiationButton.PrevOffer:
                 case NegotiationButton.NextOffer:
                     return c.clientIntent == StoreClient.ClientIntent.BARTER && c.barterOffer != null && c.barterOffer.OfferSetCount() > 1 && c.isIntroduced;
+                case NegotiationButton.StockPrev:
+                case NegotiationButton.StockNext:
+                    return StockPageHelper.GetPageCount(c) > 1;
+                case NegotiationButton.RewardTake:
+                    return c.clientIntent == StoreClient.ClientIntent.GUNSMITH && c.gunOrderData != null && c.gunOrderData.isRewardPickOpen;
+                case NegotiationButton.FactionDeal:
+                    return c.clientIntent == StoreClient.ClientIntent.GUNSMITH && c.gunOrderData != null && c.gunOrderData.IsFactionOrder();
             }
             return true;
         }
@@ -744,6 +762,10 @@ namespace ProbablyStolenTogether.Sync
                     case NegotiationButton.ConfirmNo: n.OnConfirmPanelNo(); break;
                     case NegotiationButton.PrevOffer: n.OnLeftArrowButtonClick(); break;
                     case NegotiationButton.NextOffer: n.OnRightArrowButtonClick(); break;
+                    case NegotiationButton.StockPrev: n.OnStockPagePrevClick(); break;
+                    case NegotiationButton.StockNext: n.OnStockPageNextClick(); break;
+                    case NegotiationButton.RewardTake: n.OnRewardTakeClick(); break;
+                    case NegotiationButton.FactionDeal: n.OnFactionDealToggleClick(); break;
                     case NegotiationButton.Row:
                         var item = CoopWorld.FindItem(req.B);
                         if (item != null) { extra = item.GetDisplayName(); RowClickMethod?.Invoke(n, new object[] { item }); }
